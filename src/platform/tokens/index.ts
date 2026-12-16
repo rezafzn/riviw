@@ -1,3 +1,82 @@
 export const tokens = {
-  fontFamily: 'Lato, sans-serif',
+  fontFamily: '"Lato", sans-serif',
+  fontWeight: {
+    regular: 400,
+    bold: 700,
+  },
+  typeScale: {
+    xs: { fontSize: '12px', lineHeight: '16px' },
+    sm: { fontSize: '13px', lineHeight: '18px' },
+    smRelaxed: { fontSize: '13px', lineHeight: '19px' },
+    base: { fontSize: '14px', lineHeight: '20px' },
+    baseRelaxed: { fontSize: '14px', lineHeight: '22px' },
+    md: { fontSize: '15px', lineHeight: '22px' },
+    lg: { fontSize: '17px', lineHeight: '26px' },
+    xl: { fontSize: '18px', lineHeight: '26px' },
+    h2: { fontSize: '24px', lineHeight: '32px' },
+    h1: { fontSize: '28px', lineHeight: '36px' },
+    display: { fontSize: '36px', lineHeight: '44px' },
+  },
+  colors: {
+    surface: {
+      white: '#ffffff',
+      subtle: '#fafbfa',
+      muted: '#f4f6f5',
+      mint: '#e3f1ec',
+      mintStrong: '#e2f5ed',
+      mint75: '#e3f1ecbf',
+      risk: '#ffdad4',
+    },
+    brand: {
+      primary: '#01372d',
+      secondary: '#1f4e43',
+      inkOnMint: '#1e332c',
+    },
+    text: {
+      primary: '#1a1c1b',
+      secondary: '#404945',
+      muted: '#404945bf',
+      risk: '#4c241d',
+      inverse: '#ffffff',
+    },
+    border: {
+      default: '#e2e8e5',
+      ring: '#e2e8e573',
+      strong: '#6e7773',
+      brand: '#01372d',
+      brandSecondary: '#1f4e43',
+      risk: '#4c241d',
+      transparent: 'transparent',
+    },
+  },
+  spacing: {
+    1: '4px',
+    2: '8px',
+    2.25: '9px',
+    3: '12px',
+    3.25: '13px',
+    4: '16px',
+    4.25: '17px',
+    5: '20px',
+    6: '24px',
+    8: '32px',
+  },
+  radius: {
+    none: '0px',
+    highlight: '2px',
+    control: '8px',
+    card: '12px',
+    panel: '16px',
+    prompt: '24px',
+    pill: '9999px',
+  },
+  shadow: {
+    card: '0px 0px 0px 1px #e2e8e573, 0px 2px 10px 0px #1a1c1b0f',
+    control: '0px 1px 1px #0000000d',
+  },
+  motion: {
+    fast: '150ms ease-out',
+  },
 } as const;
+
+export type Tokens = typeof tokens;
