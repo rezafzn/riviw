@@ -1,0 +1,6 @@
+#!/bin/sh
+branch=$(git rev-parse --abbrev-ref HEAD)
+if [ "$branch" = "main" ] || [ "$branch" = "master" ]; then
+  echo "Direct commits to $branch are blocked. Create a branch named <agent>/<feature-folder>."
+  exit 1
+fi
