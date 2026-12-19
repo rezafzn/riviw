@@ -26,6 +26,7 @@ export const tokens = {
       mintStrong: '#e2f5ed',
       mint75: '#e3f1ecbf',
       risk: '#ffdad4',
+      overlay: 'rgba(26, 28, 27, 0.35)',
     },
     brand: {
       primary: '#01372d',

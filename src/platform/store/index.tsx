@@ -10,7 +10,7 @@ import {
   setStoredMendeleyRefreshToken,
   setStoredMendeleyToken,
 } from '../integrations/mendeley';
-import { loadRemoteWorkspace, saveRemoteWorkspace } from '../integrations/workspace';
+import { loadRemoteWorkspace, resetRemoteWorkspace, saveRemoteWorkspace } from '../integrations/workspace';
 import {
   FolioStoreContext,
   type CitationGroup,
@@ -573,6 +573,21 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const resetServerWorkspace = async (): Promise<boolean> => {
+    setWorkspaceSyncStatus('saving');
+    setWorkspaceSyncError(null);
+    try {
+      await resetRemoteWorkspace();
+      setWorkspaceLastSyncedAt(null);
+      setWorkspaceSyncStatus('idle');
+      return true;
+    } catch (err) {
+      setWorkspaceSyncStatus('error');
+      setWorkspaceSyncError(err instanceof Error ? err.message : 'Failed to reset server workspace.');
+      return false;
+    }
+  };
+
   const resetWorkspace = (): void => {
     setFiles(initialFiles);
     setFolders(initialFolders);
@@ -623,6 +638,7 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
         importMendeleyDrafts,
         saveWorkspaceToServer,
         loadWorkspaceFromServer,
+        resetServerWorkspace,
         resetWorkspace,
       }}
     >

@@ -251,6 +251,12 @@ describe('platform ui and store', () => {
             headers: { 'Content-Type': 'application/json' },
           },
         ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true, resetAt: '2026-12-19T12:10:00.000Z' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
       );
 
     render(
@@ -267,7 +273,9 @@ describe('platform ui and store', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Synced');
 
     await user.click(screen.getByRole('button', { name: 'Restore from server' }));
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole('button', { name: 'Reset server backup' }));
+    expect(await screen.findByText('Not synced')).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
     fetchSpy.mockRestore();
   });
 

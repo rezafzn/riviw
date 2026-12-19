@@ -110,6 +110,7 @@ export function WorkspaceSidebar() {
     disconnectMendeley,
     saveWorkspaceToServer,
     loadWorkspaceFromServer,
+    resetServerWorkspace,
     resetWorkspace,
   } = useFolioStore();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -460,7 +461,7 @@ export function WorkspaceSidebar() {
                         : 'Not synced'}
               </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
               <Button
                 variant="secondary"
                 size="sm"
@@ -480,6 +481,16 @@ export function WorkspaceSidebar() {
                 }}
               >
                 Restore from server
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={workspaceSyncStatus === 'saving' || workspaceSyncStatus === 'loading'}
+                onClick={() => {
+                  void resetServerWorkspace();
+                }}
+              >
+                Reset server backup
               </Button>
             </div>
             {workspaceSyncStatus === 'error' && workspaceSyncError && (

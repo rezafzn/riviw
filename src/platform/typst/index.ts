@@ -111,6 +111,24 @@ export function upsertTypstSection(source: string, heading: string, body: string
   return blocks.join('\n\n');
 }
 
+export function removeTypstSection(source: string, heading: string): string {
+  const target = normalizeHeading(heading);
+  const { preamble, sections } = parseTypstSections(source);
+  const remaining = sections.filter((section) => normalizeHeading(section.heading) !== target);
+  if (remaining.length === sections.length) {
+    return source;
+  }
+  const blocks: string[] = [];
+  if (preamble) {
+    blocks.push(preamble);
+  }
+  for (const section of remaining) {
+    const headingLine = `${'='.repeat(section.level)} ${section.heading}`;
+    blocks.push(section.body ? `${headingLine}\n${section.body}` : headingLine);
+  }
+  return blocks.join('\n\n');
+}
+
 export function countManuscriptWords(source: string): number {
   const cleaned = source
     .replace(/^#.*$/gm, ' ')

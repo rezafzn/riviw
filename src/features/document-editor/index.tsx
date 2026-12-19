@@ -62,6 +62,7 @@ import {
   extractTypstCitations,
   getTypstSectionBody,
   parseTypstSections,
+  removeTypstSection,
   tokens,
   upsertTypstSection,
   useFolioStore,
@@ -70,175 +71,31 @@ import {
 } from '../../platform';
 import { compileTypstToPdf, compileTypstToSvg } from './typstCompiler';
 
-type EditorMode = 'document' | 'typst';
-type TypstLayoutMode = 'split' | 'code' | 'preview';
-type RibbonTab = 'Home' | 'Insert' | 'Format' | 'Citations' | 'Review';
-type RightSidebarTab = 'citations' | 'assistant';
-type CiteSubTab = 'selected' | 'library';
-type CitationStyleKey = 'apa7' | 'mla9' | 'chicago17' | 'ieee';
-type CiteKey = 'lewis2020' | 'vaswani2017' | 'brown2020' | 'singhal2023';
-
-interface PaperInspectorEntry {
-  id: CiteKey;
-  title: string;
-  meta: string;
-  shortMeta: string;
-  doi: string;
-  location: string;
-  excerptPrefix: string;
-  excerptHighlight: string;
-  excerptSuffix: string;
-  match: string;
-  risk: boolean;
-  paraphraseConcise: string;
-  paraphraseSynthesis: string;
-}
-
-const INSPECTOR_PAPERS: Record<CiteKey, PaperInspectorEntry> = {
-  lewis2020: {
-    id: 'lewis2020',
-    title: 'Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks',
-    meta: 'Lewis et al. · NeurIPS 2020 · pp. 9459–9474',
-    shortMeta: 'Lewis et al. · 2020 · 1 citation',
-    doi: 'DOI: 10.5555/3495724.3496517',
-    location: 'Section 2.1, p. 2',
-    excerptPrefix: '"...',
-    excerptHighlight: 'RAG models combine a pre-trained parametric memory with a non-parametric memory',
-    excerptSuffix: ' that is a dense vector index of Wikipedia, accessed with a pre-trained neural retriever..."',
-    match: '72% match',
-    risk: true,
-    paraphraseConcise:
-      'Retrieval-augmented architectures pair an internal sequence-to-sequence memory with an external dense vector store, using a learned retriever to ground token generation.',
-    paraphraseSynthesis:
-      'Prior work by Lewis et al. demonstrates that conditioning sequence models on a dense non-parametric index reduces reliance on static parametric weights.',
-  },
-  vaswani2017: {
-    id: 'vaswani2017',
-    title: 'Attention Is All You Need',
-    meta: 'Vaswani et al. · NeurIPS 2017 · pp. 5998–6008',
-    shortMeta: 'Vaswani et al. · 2017 · 1 citation',
-    doi: 'DOI: 10.5555/3295222.3295349',
-    location: 'Section 3.2, p. 4',
-    excerptPrefix: '"...',
-    excerptHighlight: 'Self-attention relates different positions of a single sequence',
-    excerptSuffix: ' in order to compute a representation of the sequence without recurrence..."',
-    match: '18% match',
-    risk: false,
-    paraphraseConcise:
-      'Transformer attention layers capture dependencies across any token distance in parallel, removing sequential recurrence.',
-    paraphraseSynthesis:
-      'Vaswani et al. established that multi-head self-attention models long-range sequence relationships directly.',
-  },
-  brown2020: {
-    id: 'brown2020',
-    title: 'Language Models are Few-Shot Learners',
-    meta: 'Brown et al. · NeurIPS 2020 · pp. 1877–1901',
-    shortMeta: 'Brown et al. · 2020 · 1 citation',
-    doi: 'DOI: 10.5555/3495724.3495883',
-    location: 'Section 1, p. 3',
-    excerptPrefix: '"...',
-    excerptHighlight: 'Scaling up language models greatly improves task-agnostic, few-shot performance',
-    excerptSuffix: ', sometimes even reaching competitiveness with prior fine-tuning..."',
-    match: '14% match',
-    risk: false,
-    paraphraseConcise:
-      'Larger autoregressive models adapt to new tasks from a handful of in-context demonstrations without gradient updates.',
-    paraphraseSynthesis:
-      'Brown et al. showed that scale enables robust in-context learning across diverse benchmarks.',
-  },
-  singhal2023: {
-    id: 'singhal2023',
-    title: 'Large Language Models Encode Clinical Knowledge',
-    meta: 'Singhal et al. · Nature 2023 · pp. 172–180',
-    shortMeta: 'Singhal et al. · 2023 · 1 citation',
-    doi: 'DOI: 10.1038/s41586-023-06291-2',
-    location: 'Results, p. 175',
-    excerptPrefix: '"...',
-    excerptHighlight: 'Med-PaLM 2 reached 86.5% accuracy on MedQA',
-    excerptSuffix: ' when combined with instruction prompt tuning and ensemble refinement..."',
-    match: '16% match',
-    risk: false,
-    paraphraseConcise:
-      'Instruction-tuned clinical models reach strong benchmark performance on medical exams when guided by structured reasoning prompts.',
-    paraphraseSynthesis:
-      'Singhal et al. report substantial gains on clinical QA benchmarks using instruction prompt tuning.',
-  },
-};
-
-const STYLE_FORMATS: Record<CitationStyleKey, Record<CiteKey, string>> = {
-  apa7: {
-    vaswani2017: '(Vaswani et al., 2017)',
-    lewis2020: '(Lewis et al., 2020)',
-    brown2020: '(Brown et al., 2020)',
-    singhal2023: '(Singhal et al., 2023)',
-  },
-  mla9: {
-    vaswani2017: '(Vaswani et al. 5998)',
-    lewis2020: '(Lewis et al. 9459)',
-    brown2020: '(Brown et al. 1877)',
-    singhal2023: '(Singhal et al. 172)',
-  },
-  chicago17: {
-    vaswani2017: '(Vaswani et al. 2017)',
-    lewis2020: '(Lewis et al. 2020)',
-    brown2020: '(Brown et al. 2020)',
-    singhal2023: '(Singhal et al. 2023)',
-  },
-  ieee: {
-    vaswani2017: '[1]',
-    lewis2020: '[2]',
-    brown2020: '[3]',
-    singhal2023: '[4]',
-  },
-};
-
-const PAPER_ORDER: readonly CiteKey[] = ['lewis2020', 'vaswani2017', 'brown2020', 'singhal2023'];
-
-interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-  suggestion?: string;
-}
-
-const OUTLINE_ITEMS = [
-  'Abstract',
-  '1. Introduction',
-  '2. Related Work',
-  '2.1 Retrieval-Augmented Generation',
-  '2.2 Clinical Decision Support',
-  '3. Methodology',
-  'References',
-];
-
-const OUTLINE_DEFAULT_WIDTH = 240;
-const OUTLINE_MIN_WIDTH = 160;
-const OUTLINE_MAX_WIDTH = 400;
-const INSPECTOR_DEFAULT_WIDTH = 380;
-const INSPECTOR_MIN_WIDTH = 280;
-const INSPECTOR_MAX_WIDTH = 640;
-const ZOOM_MIN = 80;
-const ZOOM_MAX = 140;
-const ZOOM_STEP = 10;
-
-function outlineSectionId(item: string): string {
-  return `section-${item.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
-}
-
-const INITIAL_MESSAGES: ChatMessage[] = [
-  {
-    id: 'm1',
-    role: 'user',
-    text: 'Compare Lewis et al. (2020) against our dual-index clinical retriever in Sec 2.1.',
-  },
-  {
-    id: 'm2',
-    role: 'assistant',
-    text: 'Lewis et al. (2020) conditions generation on a static Wikipedia dense index, whereas your clinical triage pipeline requires temporal guideline versioning.',
-    suggestion:
-      'RAG models combine a pre-trained parametric seq2seq memory with a non-parametric dense vector index, though clinical triage requires versioned guideline indices (Lewis et al., 2020).',
-  },
-];
+import {
+  INITIAL_MESSAGES,
+  INSPECTOR_DEFAULT_WIDTH,
+  INSPECTOR_MAX_WIDTH,
+  INSPECTOR_MIN_WIDTH,
+  INSPECTOR_PAPERS,
+  OUTLINE_DEFAULT_WIDTH,
+  OUTLINE_ITEMS,
+  OUTLINE_MAX_WIDTH,
+  OUTLINE_MIN_WIDTH,
+  PAPER_ORDER,
+  STYLE_FORMATS,
+  ZOOM_MAX,
+  ZOOM_MIN,
+  ZOOM_STEP,
+  outlineSectionId,
+  type ChatMessage,
+  type CitationStyleKey,
+  type CiteKey,
+  type CiteSubTab,
+  type EditorMode,
+  type RibbonTab,
+  type RightSidebarTab,
+  type TypstLayoutMode,
+} from './editorConstants';
 
 export function DocumentEditorPage() {
   const { docId } = useParams<{ docId: string }>();
@@ -278,6 +135,8 @@ export function DocumentEditorPage() {
   const [suppressAuthor, setSuppressAuthor] = useState(false);
   const [paraphrasedIds, setParaphrasedIds] = useState<Partial<Record<CiteKey, boolean>>>({});
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [newSectionTitle, setNewSectionTitle] = useState('');
+  const [isAddingSection, setIsAddingSection] = useState(false);
   const [typstZoom, setTypstZoom] = useState<'fit' | '100%'>('fit');
   const [isCiteModalOpen, setIsCiteModalOpen] = useState(false);
   const [citeModalSearch, setCiteModalSearch] = useState('');
@@ -1249,6 +1108,98 @@ export function DocumentEditorPage() {
                   );
                 })}
               </nav>
+
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: tokens.spacing[2],
+                  marginTop: tokens.spacing[2],
+                  paddingTop: tokens.spacing[2],
+                  borderTop: `1px solid ${tokens.colors.border.default}`,
+                }}
+              >
+                {isAddingSection ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const trimmed = newSectionTitle.trim();
+                      if (!trimmed) return;
+                      const nextTypst = upsertTypstSection(file.typstSource, trimmed, '', 2);
+                      updateDocumentContent(file.id, {
+                        typstSource: nextTypst,
+                        wordCount: countManuscriptWords(nextTypst),
+                        citationsCount: extractTypstCitations(nextTypst).length,
+                      });
+                      setActiveOutline(trimmed);
+                      setNewSectionTitle('');
+                      setIsAddingSection(false);
+                    }}
+                    style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}
+                  >
+                    <input
+                      type="text"
+                      aria-label="New section title"
+                      placeholder="Section title"
+                      value={newSectionTitle}
+                      onChange={(e) => {
+                        setNewSectionTitle(e.target.value);
+                      }}
+                      style={{
+                        height: '30px',
+                        padding: `0 ${tokens.spacing[2]}`,
+                        borderRadius: tokens.radius.control,
+                        border: `1px solid ${tokens.colors.border.default}`,
+                        backgroundColor: tokens.colors.surface.white,
+                        fontFamily: tokens.fontFamily,
+                        fontSize: tokens.typeScale.xs.fontSize,
+                        color: tokens.colors.text.primary,
+                      }}
+                    />
+                    <div style={{ display: 'flex', gap: tokens.spacing[1] }}>
+                      <Button type="submit" variant="primary" size="sm">
+                        Add
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setIsAddingSection(false);
+                          setNewSectionTitle('');
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label="Add section"
+                    className="folio-nav-item"
+                    onClick={() => {
+                      setIsAddingSection(true);
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: tokens.spacing[1],
+                      padding: `${tokens.spacing[1]} ${tokens.spacing[2]}`,
+                      borderRadius: tokens.radius.control,
+                      border: 'none',
+                      backgroundColor: tokens.colors.border.transparent,
+                      color: tokens.colors.text.secondary,
+                      fontFamily: tokens.fontFamily,
+                      fontSize: tokens.typeScale.xs.fontSize,
+                      fontWeight: tokens.fontWeight.bold,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Plus size={14} />
+                    <span>Add section</span>
+                  </button>
+                )}
+              </div>
             </aside>
             <ResizeHandle
               ariaLabel="Resize outline sidebar"
@@ -1816,18 +1767,50 @@ export function DocumentEditorPage() {
                   id={outlineSectionId(section.heading)}
                   style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}
                 >
-                  <h2
-                    style={{
-                      margin: 0,
-                      fontSize: section.level >= 3 ? tokens.typeScale.xl.fontSize : tokens.typeScale.h2.fontSize,
-                      lineHeight:
-                        section.level >= 3 ? tokens.typeScale.xl.lineHeight : tokens.typeScale.h2.lineHeight,
-                      letterSpacing: section.level >= 3 ? '-0.1px' : '-0.2px',
-                      fontWeight: tokens.fontWeight.bold,
-                    }}
-                  >
-                    {section.heading}
-                  </h2>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing[2] }}>
+                    <h2
+                      style={{
+                        margin: 0,
+                        fontSize: section.level >= 3 ? tokens.typeScale.xl.fontSize : tokens.typeScale.h2.fontSize,
+                        lineHeight:
+                          section.level >= 3 ? tokens.typeScale.xl.lineHeight : tokens.typeScale.h2.lineHeight,
+                        letterSpacing: section.level >= 3 ? '-0.1px' : '-0.2px',
+                        fontWeight: tokens.fontWeight.bold,
+                      }}
+                    >
+                      {section.heading}
+                    </h2>
+                    <button
+                      type="button"
+                      aria-label={`Remove section: ${section.heading}`}
+                      className="folio-icon-btn"
+                      onClick={() => {
+                        const nextTypst = removeTypstSection(file.typstSource, section.heading);
+                        updateDocumentContent(file.id, {
+                          typstSource: nextTypst,
+                          wordCount: countManuscriptWords(nextTypst),
+                          citationsCount: extractTypstCitations(nextTypst).length,
+                        });
+                        if (activeOutline === section.heading) {
+                          setActiveOutline('Abstract');
+                        }
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: '24px',
+                        height: '24px',
+                        borderRadius: tokens.radius.control,
+                        border: 'none',
+                        backgroundColor: tokens.colors.border.transparent,
+                        color: tokens.colors.text.secondary,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
                   <textarea
                     aria-label={`Section: ${section.heading}`}
                     value={section.body}

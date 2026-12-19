@@ -4,6 +4,7 @@ import {
   extractTypstCitations,
   getTypstSectionBody,
   parseTypstSections,
+  removeTypstSection,
   upsertTypstSection,
 } from './index';
 
@@ -57,5 +58,12 @@ describe('Typst document helpers', () => {
   it('preserves trailing spaces when updating a section body during live typing', () => {
     const updated = upsertTypstSection(sampleTypst, 'Results', 'Revised ', 2);
     expect(getTypstSectionBody(updated, 'Results')).toBe('Revised ');
+  });
+
+  it('removes a section by heading without dropping preamble or siblings', () => {
+    const updated = removeTypstSection(sampleTypst, 'abstract');
+    expect(updated).toContain('#set page(paper: "us-letter")');
+    expect(getTypstSectionBody(updated, 'Abstract')).toBeNull();
+    expect(getTypstSectionBody(updated, 'Methods')).toContain('Dual-index retrieval pipeline');
   });
 });

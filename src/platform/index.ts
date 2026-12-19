@@ -28,6 +28,7 @@ export {
   extractTypstCitations,
   getTypstSectionBody,
   parseTypstSections,
+  removeTypstSection,
   upsertTypstSection,
   type ParsedTypstDocument,
   type TypstSection,

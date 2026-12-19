@@ -120,6 +120,7 @@ export interface FolioStoreValue {
   importMendeleyDrafts: () => Promise<ManuscriptFile | null>;
   saveWorkspaceToServer: () => Promise<boolean>;
   loadWorkspaceFromServer: () => Promise<boolean>;
+  resetServerWorkspace: () => Promise<boolean>;
   resetWorkspace: () => void;
 }
 

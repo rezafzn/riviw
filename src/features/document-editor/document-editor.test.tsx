@@ -218,4 +218,20 @@ describe('DocumentEditorPage', () => {
       'Revised findings',
     );
   }, 15000);
+
+  it('adds and removes custom sections from the document outline', async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    renderEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Add section' }));
+    await user.type(screen.getByLabelText('New section title'), 'Discussion');
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+
+    expect(screen.getByRole('button', { name: 'Discussion' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Section: Discussion')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Remove section: Discussion' }));
+    expect(screen.queryByLabelText('Section: Discussion')).not.toBeInTheDocument();
+  }, 15000);
 });

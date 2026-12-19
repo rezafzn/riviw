@@ -38,7 +38,7 @@ export function Modal({ open, title, onClose, children }: ModalProps) {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'rgba(26, 28, 27, 0.35)',
+        backgroundColor: tokens.colors.surface.overlay,
         padding: tokens.spacing[4],
       }}
       onClick={(e) => {
