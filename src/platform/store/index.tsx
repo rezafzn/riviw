@@ -492,6 +492,39 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
     setCitationLists((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
   };
 
+  const importCitations = (incoming: SavedCitation[]): number => {
+    if (incoming.length === 0) return 0;
+    const existingIds = new Set(citations.map((c) => c.id));
+    const existingTitleYears = new Set(
+      citations.map((c) => `${c.title.trim().toLowerCase()}::${String(c.year)}`),
+    );
+    const uniqueIncoming: SavedCitation[] = [];
+    for (const item of incoming) {
+      const titleYear = `${item.title.trim().toLowerCase()}::${String(item.year)}`;
+      if (existingIds.has(item.id) || existingTitleYears.has(titleYear)) {
+        continue;
+      }
+      existingIds.add(item.id);
+      existingTitleYears.add(titleYear);
+      uniqueIncoming.push(item);
+    }
+    if (uniqueIncoming.length === 0) return 0;
+    setCitations((prev) => [...uniqueIncoming, ...prev]);
+    const incomingLists = Array.from(new Set(uniqueIncoming.map((c) => c.listName).filter(Boolean)));
+    if (incomingLists.length > 0) {
+      setCitationLists((prev) => {
+        const merged = [...prev];
+        for (const listName of incomingLists) {
+          if (!merged.includes(listName)) {
+            merged.push(listName);
+          }
+        }
+        return merged;
+      });
+    }
+    return uniqueIncoming.length;
+  };
+
   const assignCitationList = (citationId: string, listName: string): void => {
     setCitations((prev) =>
       prev.map((c) => (c.id === citationId ? { ...c, listName } : c)),
@@ -731,6 +764,7 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
         createDocument,
         createFolder,
         createCitationList,
+        importCitations,
         assignCitationList,
         updateDocumentContent,
         updateSettings,

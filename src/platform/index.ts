@@ -24,13 +24,24 @@ export {
   type RemoteWorkspaceResetResult,
 } from './integrations/workspace';
 export {
+  buildBibtexEntry,
+  exportCitationsToBibtex,
+  formatInTextCitation,
+  formatReferenceEntry,
+  parseBibtex,
+  parseCitationFile,
+  parseRis,
+} from './citations';
+export {
   countManuscriptWords,
   extractTypstCitations,
   getTypstSectionBody,
   parseTypstSections,
   removeTypstSection,
+  syncTypstPreamble,
   upsertTypstSection,
   type ParsedTypstDocument,
+  type TypstPreamblePatch,
   type TypstSection,
 } from './typst';
 export {

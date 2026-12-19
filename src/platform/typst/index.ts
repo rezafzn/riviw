@@ -152,3 +152,26 @@ export function extractTypstCitations(source: string): string[] {
   }
   return [...keys];
 }
+
+export interface TypstPreamblePatch {
+  page?: string;
+  text?: string;
+}
+
+function upsertDirective(source: string, pattern: RegExp, directive: string): string {
+  if (pattern.test(source)) {
+    return source.replace(pattern, directive);
+  }
+  return source.trim() ? `${directive}\n${source}` : directive;
+}
+
+export function syncTypstPreamble(source: string, patch: TypstPreamblePatch): string {
+  let next = source;
+  if (patch.text !== undefined) {
+    next = upsertDirective(next, /^#set\s+text\([^)]*\)/m, patch.text);
+  }
+  if (patch.page !== undefined) {
+    next = upsertDirective(next, /^#set\s+page\([^)]*\)/m, patch.page);
+  }
+  return next;
+}

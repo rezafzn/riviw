@@ -52,4 +52,21 @@ describe('SavedCitationsPage', () => {
       screen.getByText('Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks'),
     ).toBeInTheDocument();
   });
+
+  it('imports a .bib file and exports visible citations as .bib', async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    renderPage();
+
+    const bibContent = `@article{doe2025audit, title={Grounded Clinical Auditing}, author={Doe, Jane}, journal={Lancet Digital Health}, year={2025}}`;
+    const file = new File([bibContent], 'refs.bib', { type: 'text/plain' });
+    const input = screen.getByLabelText('Import BibTeX or RIS file');
+    await user.upload(input, file);
+
+    expect(await screen.findByText('Grounded Clinical Auditing')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Imported 1 citation from refs.bib.');
+
+    await user.click(screen.getByRole('button', { name: 'Export .bib' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Exported 7 citations to folio-citations.bib.');
+  });
 });

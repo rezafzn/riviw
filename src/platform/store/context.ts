@@ -108,6 +108,7 @@ export interface FolioStoreValue {
   createDocument: (input: CreateDocumentInput) => ManuscriptFile;
   createFolder: (input: { name: string; description: string }) => ProjectFolder;
   createCitationList: (name: string) => void;
+  importCitations: (incoming: SavedCitation[]) => number;
   assignCitationList: (citationId: string, listName: string) => void;
   updateDocumentContent: (
     docId: string,

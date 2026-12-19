@@ -132,7 +132,7 @@ describe('platform ui and store', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('Folio')).toBeInTheDocument();
+    expect(screen.getByText('Riviw')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
     expect(screen.getByText('Q1')).toBeInTheDocument();
     expect(screen.getByText('18')).toBeInTheDocument();

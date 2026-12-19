@@ -99,7 +99,7 @@ export function WorkspaceFilesPage() {
         }}
       >
         <section
-          aria-label="Folio AI assistant"
+          aria-label="Riviw AI assistant"
           style={{
             display: 'flex',
             flexDirection: 'column',
@@ -137,7 +137,7 @@ export function WorkspaceFilesPage() {
                   color: tokens.colors.text.secondary,
                 }}
               >
-                Ask Folio AI across your manuscripts and Mendeley library, or open a document below.
+                Ask Riviw AI across your manuscripts and Mendeley library, or open a document below.
               </p>
             </div>
 
@@ -232,7 +232,7 @@ export function WorkspaceFilesPage() {
                 </Button>
                 <input
                   type="text"
-                  aria-label="Ask Folio AI"
+                  aria-label="Ask Riviw AI"
                   value={prompt}
                   onChange={(e) => {
                     const next = e.target.value;

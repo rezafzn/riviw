@@ -59,10 +59,14 @@ import {
   citationTablePath,
   countManuscriptWords,
   downloadTextFile,
+  exportCitationsToBibtex,
   extractTypstCitations,
+  formatInTextCitation,
+  formatReferenceEntry,
   getTypstSectionBody,
   parseTypstSections,
   removeTypstSection,
+  syncTypstPreamble,
   tokens,
   upsertTypstSection,
   useFolioStore,
@@ -72,24 +76,23 @@ import {
 import { compileTypstToPdf, compileTypstToSvg } from './typstCompiler';
 
 import {
+  EMPTY_INSPECTOR_ENTRY,
   INITIAL_MESSAGES,
   INSPECTOR_DEFAULT_WIDTH,
   INSPECTOR_MAX_WIDTH,
   INSPECTOR_MIN_WIDTH,
-  INSPECTOR_PAPERS,
   OUTLINE_DEFAULT_WIDTH,
   OUTLINE_ITEMS,
   OUTLINE_MAX_WIDTH,
   OUTLINE_MIN_WIDTH,
-  PAPER_ORDER,
-  STYLE_FORMATS,
   ZOOM_MAX,
   ZOOM_MIN,
   ZOOM_STEP,
   outlineSectionId,
+  styleKeyToCitationStyle,
+  toInspectorEntry,
   type ChatMessage,
   type CitationStyleKey,
-  type CiteKey,
   type CiteSubTab,
   type EditorMode,
   type RibbonTab,
@@ -127,13 +130,13 @@ export function DocumentEditorPage() {
   const [rightTab, setRightTab] = useState<RightSidebarTab>('assistant');
   const [citeSubTab, setCiteSubTab] = useState<CiteSubTab>('selected');
   const [citationStyleKey, setCitationStyleKey] = useState<CitationStyleKey>('apa7');
-  const [activeCiteId, setActiveCiteId] = useState<CiteKey>('lewis2020');
+  const [activeCiteId, setActiveCiteId] = useState<string>('lewis-2020');
   const [showCitedPassage, setShowCitedPassage] = useState(true);
   const [showMoreSettings, setShowMoreSettings] = useState(true);
   const [paraphraseTone, setParaphraseTone] = useState<'concise' | 'synthesis'>('concise');
   const [includePageNumber, setIncludePageNumber] = useState(false);
   const [suppressAuthor, setSuppressAuthor] = useState(false);
-  const [paraphrasedIds, setParaphrasedIds] = useState<Partial<Record<CiteKey, boolean>>>({});
+  const [paraphrasedIds, setParaphrasedIds] = useState<Partial<Record<string, boolean>>>({});
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [newSectionTitle, setNewSectionTitle] = useState('');
   const [isAddingSection, setIsAddingSection] = useState(false);
@@ -170,8 +173,15 @@ export function DocumentEditorPage() {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const compileIdRef = useRef(0);
 
-  const activePaper = INSPECTOR_PAPERS[activeCiteId];
-  const isParaphrased = Boolean(paraphrasedIds[activeCiteId]);
+  const activeCitationStyle = styleKeyToCitationStyle(citationStyleKey);
+  const inspectorPapers = citations.map(toInspectorEntry);
+  const activePaper = inspectorPapers.find((paper) => paper.id === activeCiteId) ?? inspectorPapers[0] ?? EMPTY_INSPECTOR_ENTRY;
+  const formatCite = (id: string): string => {
+    const idx = citations.findIndex((citation) => citation.id === id);
+    const citation = idx >= 0 ? citations[idx] : undefined;
+    return citation ? formatInTextCitation(citation, activeCitationStyle, idx + 1) : '';
+  };
+  const isParaphrased = Boolean(paraphrasedIds[activePaper.id]);
   const isRiskCitation = activePaper.risk && !isParaphrased;
   const activeMatchLabel = isParaphrased ? '12% match' : activePaper.match;
   const paraphrasePreview =
@@ -216,6 +226,8 @@ export function DocumentEditorPage() {
     };
   }, [setIsAiOpen, setIsOutlineOpen]);
 
+  const bibtexBundle = exportCitationsToBibtex(citations);
+
   useEffect(() => {
     if (mode !== 'typst' || !typstSource.trim()) {
       return;
@@ -224,7 +236,7 @@ export function DocumentEditorPage() {
     compileIdRef.current = requestId;
     setTypstStatus('compiling');
     setTypstError(null);
-    void compileTypstToSvg(typstSource)
+    void compileTypstToSvg(typstSource, bibtexBundle)
       .then((svg) => {
         if (compileIdRef.current !== requestId) return;
         setTypstSvg(svg);
@@ -235,7 +247,7 @@ export function DocumentEditorPage() {
         setTypstStatus('error');
         setTypstError(err instanceof Error ? err.message : 'Typst compilation failed.');
       });
-  }, [mode, typstSource]);
+  }, [mode, typstSource, bibtexBundle]);
 
   if (!file) {
     return (
@@ -333,7 +345,7 @@ export function DocumentEditorPage() {
     setIsExportingPdf(true);
     setTypstError(null);
     try {
-      const pdfBytes = await compileTypstToPdf(file.typstSource);
+      const pdfBytes = await compileTypstToPdf(file.typstSource, bibtexBundle);
       if (!pdfBytes) {
         throw new Error('Typst compiler did not return PDF output.');
       }
@@ -382,7 +394,7 @@ export function DocumentEditorPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
           <Link
             to={ROUTES.workspace}
-            aria-label="Back to Folio workspace"
+            aria-label="Back to Riviw workspace"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -672,7 +684,14 @@ export function DocumentEditorPage() {
                 aria-label="Font family"
                 value={fontFamily}
                 onChange={(e) => {
-                  setFontFamily(e.target.value);
+                  const next = e.target.value;
+                  setFontFamily(next);
+                  const sizeVal = fontSize.replace(/\s+/g, '');
+                  updateDocumentContent(file.id, {
+                    typstSource: syncTypstPreamble(file.typstSource, {
+                      text: `#set text(font: "${next}", size: ${sizeVal})`,
+                    }),
+                  });
                 }}
                 style={{
                   height: '32px',
@@ -686,12 +705,22 @@ export function DocumentEditorPage() {
                 }}
               >
                 <option value="Lato">Lato</option>
+                <option value="Georgia">Georgia</option>
+                <option value="Times New Roman">Times New Roman</option>
+                <option value="Inter">Inter</option>
               </select>
               <select
                 aria-label="Font size"
                 value={fontSize}
                 onChange={(e) => {
-                  setFontSize(e.target.value);
+                  const next = e.target.value;
+                  setFontSize(next);
+                  const sizeVal = next.replace(/\s+/g, '');
+                  updateDocumentContent(file.id, {
+                    typstSource: syncTypstPreamble(file.typstSource, {
+                      text: `#set text(font: "${fontFamily}", size: ${sizeVal})`,
+                    }),
+                  });
                 }}
                 style={{
                   height: '32px',
@@ -705,6 +734,9 @@ export function DocumentEditorPage() {
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
+                <option value="10 pt">10 pt</option>
+                <option value="11 pt">11 pt</option>
+                <option value="12 pt">12 pt</option>
                 <option value="13.5 pt">13.5 pt</option>
               </select>
             </div>
@@ -776,10 +808,9 @@ export function DocumentEditorPage() {
                     setPageSize(next);
                     const paperVal = next === 'a4' ? 'a4' : 'us-letter';
                     updateDocumentContent(file.id, {
-                      typstSource: file.typstSource.replace(
-                        /#set page\([^)]*\)/,
-                        `#set page(paper: "${paperVal}", margin: ${pageMargin}, columns: ${pageColumns})`,
-                      ),
+                      typstSource: syncTypstPreamble(file.typstSource, {
+                        page: `#set page(paper: "${paperVal}", margin: ${pageMargin}, columns: ${pageColumns})`,
+                      }),
                     });
                   }}
                   style={{
@@ -810,10 +841,9 @@ export function DocumentEditorPage() {
                     setPageMargin(next);
                     const paperVal = pageSize === 'a4' ? 'a4' : 'us-letter';
                     updateDocumentContent(file.id, {
-                      typstSource: file.typstSource.replace(
-                        /#set page\([^)]*\)/,
-                        `#set page(paper: "${paperVal}", margin: ${next}, columns: ${pageColumns})`,
-                      ),
+                      typstSource: syncTypstPreamble(file.typstSource, {
+                        page: `#set page(paper: "${paperVal}", margin: ${next}, columns: ${pageColumns})`,
+                      }),
                     });
                   }}
                   style={{
@@ -848,10 +878,9 @@ export function DocumentEditorPage() {
                     setPageColumns(next);
                     const paperVal = pageSize === 'a4' ? 'a4' : 'us-letter';
                     updateDocumentContent(file.id, {
-                      typstSource: file.typstSource.replace(
-                        /#set page\([^)]*\)/,
-                        `#set page(paper: "${paperVal}", margin: ${pageMargin}, columns: ${next})`,
-                      ),
+                      typstSource: syncTypstPreamble(file.typstSource, {
+                        page: `#set page(paper: "${paperVal}", margin: ${pageMargin}, columns: ${next})`,
+                      }),
                     });
                   }}
                   style={{
@@ -1584,14 +1613,14 @@ export function DocumentEditorPage() {
                     tabIndex={0}
                     onClick={() => {
                       setSelectedCitation('Vaswani et al. (2017)');
-                      setActiveCiteId('vaswani2017');
+                      setActiveCiteId('vaswani-2017');
                       setHasTaggedPassage(true);
                     }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         setSelectedCitation('Vaswani et al. (2017)');
-                        setActiveCiteId('vaswani2017');
+                        setActiveCiteId('vaswani-2017');
                       }
                     }}
                     style={{
@@ -1607,7 +1636,7 @@ export function DocumentEditorPage() {
                       cursor: 'pointer',
                     }}
                   >
-                    Self-attention mechanisms allow transformer architectures to model long-range dependencies across heterogeneous clinical notes without recurrent bottlenecks {STYLE_FORMATS[citationStyleKey].vaswani2017}
+                    Self-attention mechanisms allow transformer architectures to model long-range dependencies across heterogeneous clinical notes without recurrent bottlenecks {formatCite('vaswani-2017')}
                   </span>
                   .
                 </p>
@@ -1633,7 +1662,7 @@ export function DocumentEditorPage() {
                     tabIndex={0}
                     onClick={() => {
                       setSelectedCitation('Lewis et al. (2020)');
-                      setActiveCiteId('lewis2020');
+                      setActiveCiteId('lewis-2020');
                       setCiteSubTab('selected');
                       setHasTaggedPassage(true);
                     }}
@@ -1641,16 +1670,16 @@ export function DocumentEditorPage() {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         setSelectedCitation('Lewis et al. (2020)');
-                        setActiveCiteId('lewis2020');
+                        setActiveCiteId('lewis-2020');
                         setCiteSubTab('selected');
                       }
                     }}
                     style={{
                       display: 'inline',
-                      borderBottom: `2px solid ${paraphrasedIds.lewis2020 ? tokens.colors.border.brandSecondary : tokens.colors.border.risk}`,
+                      borderBottom: `2px solid ${paraphrasedIds['lewis-2020'] ? tokens.colors.border.brandSecondary : tokens.colors.border.risk}`,
                       padding: '1px 2px',
                       borderRadius: tokens.radius.highlight,
-                      backgroundColor: paraphrasedIds.lewis2020 ? tokens.colors.surface.mintStrong : tokens.colors.surface.risk,
+                      backgroundColor: paraphrasedIds['lewis-2020'] ? tokens.colors.surface.mintStrong : tokens.colors.surface.risk,
                       color: tokens.colors.text.primary,
                       fontFamily: tokens.fontFamily,
                       fontSize: tokens.typeScale.lg.fontSize,
@@ -1666,7 +1695,7 @@ export function DocumentEditorPage() {
                     tabIndex={0}
                     onClick={() => {
                       setSelectedCitation('Brown et al. (2020)');
-                      setActiveCiteId('brown2020');
+                      setActiveCiteId('brown-2020');
                       setCiteSubTab('selected');
                       setHasTaggedPassage(true);
                     }}
@@ -1674,7 +1703,7 @@ export function DocumentEditorPage() {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         setSelectedCitation('Brown et al. (2020)');
-                        setActiveCiteId('brown2020');
+                        setActiveCiteId('brown-2020');
                         setCiteSubTab('selected');
                       }
                     }}
@@ -1691,7 +1720,7 @@ export function DocumentEditorPage() {
                       cursor: 'pointer',
                     }}
                   >
-                    even in few-shot regimes where large models demonstrate strong in-context adaptation across unfamiliar tasks {STYLE_FORMATS[citationStyleKey].brown2020}
+                    even in few-shot regimes where large models demonstrate strong in-context adaptation across unfamiliar tasks {formatCite('brown-2020')}
                   </span>
                   .
                 </p>
@@ -1708,7 +1737,7 @@ export function DocumentEditorPage() {
                     tabIndex={0}
                     onClick={() => {
                       setSelectedCitation('Singhal et al. (2023)');
-                      setActiveCiteId('singhal2023');
+                      setActiveCiteId('singhal-2023');
                       setCiteSubTab('selected');
                       setHasTaggedPassage(true);
                     }}
@@ -1716,7 +1745,7 @@ export function DocumentEditorPage() {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         setSelectedCitation('Singhal et al. (2023)');
-                        setActiveCiteId('singhal2023');
+                        setActiveCiteId('singhal-2023');
                         setCiteSubTab('selected');
                       }
                     }}
@@ -1733,7 +1762,7 @@ export function DocumentEditorPage() {
                       cursor: 'pointer',
                     }}
                   >
-                    Instruction-tuned medical models achieve expert-level accuracy on standardized licensing exams when paired with chain-of-thought prompting {STYLE_FORMATS[citationStyleKey].singhal2023}
+                    Instruction-tuned medical models achieve expert-level accuracy on standardized licensing exams when paired with chain-of-thought prompting {formatCite('singhal-2023')}
                   </span>
                   , yet prospective bedside trials remain limited by auditability requirements.
                 </p>
@@ -1753,9 +1782,9 @@ export function DocumentEditorPage() {
                   References
                 </h2>
                 <ul style={{ margin: 0, paddingLeft: tokens.spacing[4], display: 'flex', flexDirection: 'column', gap: tokens.spacing[1], fontSize: tokens.typeScale.base.fontSize, lineHeight: tokens.typeScale.baseRelaxed.lineHeight, color: tokens.colors.text.secondary }}>
-                  {PAPER_ORDER.map((id) => (
-                    <li key={id}>
-                      {INSPECTOR_PAPERS[id].title}. {INSPECTOR_PAPERS[id].meta}.
+                  {citations.map((citation, index) => (
+                    <li key={citation.id}>
+                      {formatReferenceEntry(citation, activeCitationStyle, index + 1)}
                     </li>
                   ))}
                 </ul>
@@ -2073,7 +2102,7 @@ export function DocumentEditorPage() {
                         cursor: 'pointer',
                       }}
                     >
-                      All papers ({PAPER_ORDER.length})
+                      All papers ({inspectorPapers.length})
                     </button>
                   </div>
 
@@ -2389,9 +2418,9 @@ export function DocumentEditorPage() {
                                 variant="primary"
                                 size="sm"
                                 onClick={() => {
-                                  setParaphrasedIds((prev) => ({ ...prev, [activeCiteId]: true }));
-                                  if (activeCiteId === 'lewis2020') {
-                                    setRagParagraph(`${paraphrasePreview} ${STYLE_FORMATS[citationStyleKey].lewis2020}`);
+                                  setParaphrasedIds((prev) => ({ ...prev, [activePaper.id]: true }));
+                                  if (activePaper.id === 'lewis-2020') {
+                                    setRagParagraph(`${paraphrasePreview} ${formatCite('lewis-2020')}`.trim());
                                   }
                                 }}
                               >
@@ -2466,15 +2495,14 @@ export function DocumentEditorPage() {
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
-                      {PAPER_ORDER.map((id) => {
-                        const paper = INSPECTOR_PAPERS[id];
-                        const isActive = activeCiteId === id;
+                      {inspectorPapers.map((paper) => {
+                        const isActive = activePaper.id === paper.id;
                         return (
                           <button
-                            key={id}
+                            key={paper.id}
                             type="button"
                             onClick={() => {
-                              setActiveCiteId(id);
+                              setActiveCiteId(paper.id);
                               setCiteSubTab('selected');
                             }}
                             style={{
@@ -2691,7 +2719,7 @@ export function DocumentEditorPage() {
                   )}
                 </div>
               ))}
-              {isChatLoading && <LoadingState label="Reviewing with Folio AI..." />}
+              {isChatLoading && <LoadingState label="Reviewing with Riviw AI..." />}
             </div>
 
             <form
@@ -2889,13 +2917,13 @@ export function DocumentEditorPage() {
           <p style={{ margin: 0, fontSize: tokens.typeScale.sm.fontSize, color: tokens.colors.text.secondary }}>
             Choose an export format for {file.title}:
           </p>
-          <div style={{ display: 'flex', gap: tokens.spacing[2] }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
             <Button
               variant="primary"
               size="sm"
               onClick={() => {
                 const baseName = file.title.replace(/\.(docx|typ|tex|md)$/i, '');
-                downloadTextFile(`${baseName}.bib`, citations.map((c) => c.bibtex).join('\n\n'), 'application/x-bibtex;charset=utf-8');
+                downloadTextFile(`${baseName}.bib`, bibtexBundle, 'application/x-bibtex;charset=utf-8');
                 setIsExportOpen(false);
               }}
             >
@@ -2911,6 +2939,21 @@ export function DocumentEditorPage() {
               }}
             >
               Typst (.typ)
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                const baseName = file.title.replace(/\.(docx|typ|tex|md)$/i, '');
+                const markdown = file.typstSource
+                  .replace(/^#set\s+[^\n]*\n?/gm, '')
+                  .replace(/^(=+)\s+/gm, (_m, eq: string) => `${'#'.repeat(eq.length)} `)
+                  .trim();
+                downloadTextFile(`${baseName}.md`, markdown, 'text/markdown;charset=utf-8');
+                setIsExportOpen(false);
+              }}
+            >
+              Markdown (.md)
             </Button>
             <Button
               variant="secondary"
@@ -2957,8 +3000,7 @@ export function DocumentEditorPage() {
             width="100%"
           />
           <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
-            {PAPER_ORDER.filter((id) => {
-              const paper = INSPECTOR_PAPERS[id];
+            {inspectorPapers.filter((paper) => {
               const q = citeModalSearch.trim().toLowerCase();
               if (!q) return true;
               return (
@@ -2966,11 +3008,10 @@ export function DocumentEditorPage() {
                 paper.meta.toLowerCase().includes(q) ||
                 paper.doi.toLowerCase().includes(q)
               );
-            }).map((id) => {
-              const paper = INSPECTOR_PAPERS[id];
+            }).map((paper) => {
               return (
                 <div
-                  key={id}
+                  key={paper.id}
                   style={{
                     padding: tokens.spacing[3],
                     borderRadius: tokens.radius.card,
@@ -3007,7 +3048,7 @@ export function DocumentEditorPage() {
                     variant="primary"
                     size="sm"
                     onClick={() => {
-                      setActiveCiteId(id);
+                      setActiveCiteId(paper.id);
                       setRightTab('citations');
                       setCiteSubTab('selected');
                       setIsAiOpen(true);

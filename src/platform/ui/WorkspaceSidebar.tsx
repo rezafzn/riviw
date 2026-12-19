@@ -179,7 +179,7 @@ export function WorkspaceSidebar() {
                       color: tokens.colors.text.primary,
                     }}
                   >
-                    Folio
+                    Riviw
                   </span>
                   <span
                     style={{

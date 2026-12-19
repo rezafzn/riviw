@@ -1,5 +1,5 @@
-import { useState, type SyntheticEvent } from 'react';
-import { Plus } from 'lucide-react';
+import { useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react';
+import { Download, Plus, Upload } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -7,20 +7,78 @@ import {
   ErrorState,
   TextInput,
   WorkspaceLayout,
+  downloadTextFile,
+  exportCitationsToBibtex,
+  parseCitationFile,
   tokens,
   useFolioStore,
 } from '../../platform';
 
 export function SavedCitationsPage() {
-  const { citations, citationLists, createCitationList, assignCitationList } = useFolioStore();
+  const { citations, citationLists, createCitationList, importCitations, assignCitationList } = useFolioStore();
   const [selectedList, setSelectedList] = useState<string>('ALL');
   const [newListName, setNewListName] = useState('');
   const [listError, setListError] = useState<string | null>(null);
+  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const visibleCitations =
     selectedList === 'ALL'
       ? citations
       : citations.filter((citation) => citation.listName === selectedList);
+
+  const readFileText = async (file: File): Promise<string> => {
+    if (typeof file.text === 'function') {
+      return file.text();
+    }
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        resolve(typeof reader.result === 'string' ? reader.result : '');
+      };
+      reader.onerror = () => {
+        reject(new Error('Failed to read file.'));
+      };
+      reader.readAsText(file);
+    });
+  };
+
+  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await readFileText(file);
+      const targetList = selectedList === 'ALL' ? 'Imported' : selectedList;
+      const parsed = parseCitationFile(file.name, text, targetList);
+      if (parsed.length === 0) {
+        setImportStatus(null);
+        setListError(`No valid BibTeX or RIS entries found in ${file.name}.`);
+        return;
+      }
+      const added = importCitations(parsed);
+      setListError(null);
+      setImportStatus(
+        added > 0
+          ? `Imported ${String(added)} citation${added === 1 ? '' : 's'} from ${file.name}.`
+          : `All ${String(parsed.length)} entries in ${file.name} are already in your library.`,
+      );
+    } catch {
+      setImportStatus(null);
+      setListError(`Failed to read ${file.name}.`);
+    }
+  };
+
+  const handleExportBibtex = () => {
+    if (visibleCitations.length === 0) {
+      setListError('No citations available to export.');
+      return;
+    }
+    setListError(null);
+    const bibtex = exportCitationsToBibtex(visibleCitations);
+    downloadTextFile('folio-citations.bib', bibtex, 'application/x-bibtex');
+    setImportStatus(`Exported ${String(visibleCitations.length)} citation${visibleCitations.length === 1 ? '' : 's'} to folio-citations.bib.`);
+  };
 
   const handleCreateList = (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -79,32 +137,79 @@ export function SavedCitationsPage() {
             </p>
           </div>
 
-          <form
-            onSubmit={handleCreateList}
-            style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}
-          >
-            <TextInput
-              aria-label="New list name"
-              placeholder="New list name..."
-              value={newListName}
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: tokens.spacing[2] }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".bib,.ris,text/plain"
+              aria-label="Import BibTeX or RIS file"
+              style={{ display: 'none' }}
               onChange={(e) => {
-                setNewListName(e.target.value);
-                if (listError) setListError(null);
-              }}
-              style={{
-                width: '176px',
-                height: '32px',
-                borderRadius: tokens.radius.card,
-                fontSize: tokens.typeScale.sm.fontSize,
+                void handleImportFile(e);
               }}
             />
-            <Button type="submit" variant="secondary" size="sm" icon={<Plus size={16} />}>
-              New list
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              icon={<Upload size={16} />}
+              onClick={() => {
+                fileInputRef.current?.click();
+              }}
+            >
+              Import .bib / .ris
             </Button>
-          </form>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              icon={<Download size={16} />}
+              onClick={handleExportBibtex}
+            >
+              Export .bib
+            </Button>
+            <form
+              onSubmit={handleCreateList}
+              style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}
+            >
+              <TextInput
+                aria-label="New list name"
+                placeholder="New list name..."
+                value={newListName}
+                onChange={(e) => {
+                  setNewListName(e.target.value);
+                  if (listError) setListError(null);
+                }}
+                style={{
+                  width: '176px',
+                  height: '32px',
+                  borderRadius: tokens.radius.card,
+                  fontSize: tokens.typeScale.sm.fontSize,
+                }}
+              />
+              <Button type="submit" variant="secondary" size="sm" icon={<Plus size={16} />}>
+                New list
+              </Button>
+            </form>
+          </div>
         </header>
 
-        {listError && <ErrorState title="Invalid list name" description={listError} />}
+        {listError && <ErrorState title="Citation action failed" description={listError} />}
+        {importStatus && (
+          <div
+            role="status"
+            style={{
+              padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+              borderRadius: tokens.radius.control,
+              backgroundColor: tokens.colors.surface.mint,
+              color: tokens.colors.brand.inkOnMint,
+              fontFamily: tokens.fontFamily,
+              fontSize: tokens.typeScale.sm.fontSize,
+            }}
+          >
+            {importStatus}
+          </div>
+        )}
 
         <div
           role="tablist"

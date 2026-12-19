@@ -54,7 +54,7 @@ describe('WorkspaceFilesPage', () => {
     );
 
     await user.click(screen.getByRole('button', { name: '@ Paper' }));
-    await user.type(screen.getByLabelText('Ask Folio AI'), 'Compare RAG baselines');
+    await user.type(screen.getByLabelText('Ask Riviw AI'), 'Compare RAG baselines');
     await user.click(screen.getByRole('button', { name: 'Ask' }));
 
     expect(await screen.findByRole('region', { name: 'AI synthesis' })).toBeInTheDocument();
@@ -90,7 +90,7 @@ describe('WorkspaceFilesPage', () => {
       }),
     );
     expect(screen.queryByRole('listbox', { name: 'Paper mentions' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Ask Folio AI')).toHaveValue('@Lewis et al. (2020) ');
+    expect(screen.getByLabelText('Ask Riviw AI')).toHaveValue('@Lewis et al. (2020) ');
   });
 
   it('navigates from Citation table button to the universal citation table route', async () => {

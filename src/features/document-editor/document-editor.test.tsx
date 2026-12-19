@@ -68,7 +68,7 @@ describe('DocumentEditorPage', () => {
 
     await user.click(screen.getByRole('tab', { name: /Citations \(/i }));
     expect(screen.getByRole('tabpanel', { name: 'Citations inspector' })).toBeInTheDocument();
-    expect(screen.getByText('72% match')).toBeInTheDocument();
+    expect(screen.getByText('77% similarity (p. 2)')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Hide cited passage' }));
     expect(screen.getByRole('button', { name: 'View cited passage' })).toBeInTheDocument();
@@ -76,7 +76,7 @@ describe('DocumentEditorPage', () => {
     await user.click(screen.getByRole('button', { name: 'Apply paraphrase' }));
     expect(screen.getByText('12% match')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: /All papers \(4\)/i }));
+    await user.click(screen.getByRole('tab', { name: /All papers \(6\)/i }));
     expect(screen.getByText('Attention Is All You Need')).toBeInTheDocument();
   });
 
@@ -92,10 +92,12 @@ describe('DocumentEditorPage', () => {
     const typstEditor = screen.getByLabelText<HTMLTextAreaElement>('Typst source editor');
     expect(typstEditor.value).toContain('Updated clinical abstract');
 
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        JSON.stringify({ reply: 'Claim is directly supported.', verdict: 'supported' }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ reply: 'Claim is directly supported.', verdict: 'supported' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
       ),
     );
     await user.click(screen.getByRole('tab', { name: /Citations \(/i }));
@@ -233,5 +235,29 @@ describe('DocumentEditorPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Remove section: Discussion' }));
     expect(screen.queryByLabelText('Section: Discussion')).not.toBeInTheDocument();
+  }, 15000);
+
+  it('syncs font and page format controls to Typst preamble and offers all export formats', async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    renderEditor();
+
+    await user.selectOptions(screen.getByLabelText('Font family'), 'Georgia');
+    await user.selectOptions(screen.getByLabelText('Font size'), '11 pt');
+    await user.click(screen.getByRole('tab', { name: 'Format' }));
+    await user.selectOptions(screen.getByLabelText('Page dimensions'), 'a4');
+    await user.selectOptions(screen.getByLabelText('Page margins'), '0.5in');
+    await user.selectOptions(screen.getByLabelText('Page columns'), '2');
+
+    await user.click(screen.getByRole('button', { name: 'Typst' }));
+    const source = screen.getByLabelText<HTMLTextAreaElement>('Typst source editor').value;
+    expect(source).toContain('#set text(font: "Georgia", size: 11pt)');
+    expect(source).toContain('#set page(paper: "a4", margin: 0.5in, columns: 2)');
+
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    expect(screen.getByRole('button', { name: 'BibTeX (.bib)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Typst (.typ)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Markdown (.md)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'PDF' })).toBeInTheDocument();
   }, 15000);
 });

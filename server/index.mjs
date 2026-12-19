@@ -207,7 +207,7 @@ export function createApp(options = {}) {
       }
 
       const systemInstruction =
-        'You are Folio AI, an academic research synthesis assistant. Return strict JSON with keys "answer" (string) and "citedPaperIds" (string array of matching citation ids). Ground every claim in the provided manuscripts and citations.';
+        'You are Riviw AI, an academic research synthesis assistant. Return strict JSON with keys "answer" (string) and "citedPaperIds" (string array of matching citation ids). Ground every claim in the provided manuscripts and citations.';
       const userPrompt = JSON.stringify({
         prompt: prompt.trim(),
         manuscripts,
@@ -249,7 +249,7 @@ export function createApp(options = {}) {
       }
 
       const systemInstruction =
-        'You are Folio AI, an academic writing and citation-entailment assistant. Return strict JSON with keys "reply" (string), optional "verdict" ("supported" | "partial" | "unsupported"), and optional "suggestedRewrite" (string).';
+        'You are Riviw AI, an academic writing and citation-entailment assistant. Return strict JSON with keys "reply" (string), optional "verdict" ("supported" | "partial" | "unsupported"), and optional "suggestedRewrite" (string).';
       const userPrompt = JSON.stringify({
         mode,
         instruction: instruction.trim(),
@@ -440,6 +440,6 @@ if (isEntrypoint) {
   const port = Number(process.env.PORT ?? 8787);
   const host = process.env.HOST?.trim() || '127.0.0.1';
   createApp().listen(port, host, () => {
-    console.log(`Folio server listening on http://${host}:${String(port)}`);
+    console.log(`Riviw server listening on http://${host}:${String(port)}`);
   });
 }

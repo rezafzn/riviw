@@ -5,6 +5,7 @@ import {
   getTypstSectionBody,
   parseTypstSections,
   removeTypstSection,
+  syncTypstPreamble,
   upsertTypstSection,
 } from './index';
 
@@ -65,5 +66,20 @@ describe('Typst document helpers', () => {
     expect(updated).toContain('#set page(paper: "us-letter")');
     expect(getTypstSectionBody(updated, 'Abstract')).toBeNull();
     expect(getTypstSectionBody(updated, 'Methods')).toContain('Dual-index retrieval pipeline');
+  });
+
+  it('syncs Typst #set page and #set text preamble directives', () => {
+    const replaced = syncTypstPreamble(sampleTypst, {
+      page: '#set page(paper: "a4", margin: 0.5in, columns: 2)',
+      text: '#set text(font: "Lato", size: 11pt)',
+    });
+    expect(replaced).toContain('#set page(paper: "a4", margin: 0.5in, columns: 2)');
+    expect(replaced).toContain('#set text(font: "Lato", size: 11pt)');
+    expect(replaced).toContain('== Abstract');
+
+    const inserted = syncTypstPreamble('= Title Only', {
+      page: '#set page(paper: "us-letter", margin: 1in, columns: 1)',
+    });
+    expect(inserted).toBe('#set page(paper: "us-letter", margin: 1in, columns: 1)\n= Title Only');
   });
 });

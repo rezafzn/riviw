@@ -22,12 +22,18 @@ async function getTypst(): Promise<TypstSnippet> {
   return snippetPromise;
 }
 
-export async function compileTypstToSvg(mainContent: string): Promise<string> {
+export async function compileTypstToSvg(mainContent: string, bibtexContent?: string): Promise<string> {
   const typst = await getTypst();
+  if (bibtexContent !== undefined) {
+    await typst.addSource('/references.bib', bibtexContent);
+  }
   return typst.svg({ mainContent });
 }
 
-export async function compileTypstToPdf(mainContent: string): Promise<Uint8Array | undefined> {
+export async function compileTypstToPdf(mainContent: string, bibtexContent?: string): Promise<Uint8Array | undefined> {
   const typst = await getTypst();
+  if (bibtexContent !== undefined) {
+    await typst.addSource('/references.bib', bibtexContent);
+  }
   return typst.pdf({ mainContent });
 }
