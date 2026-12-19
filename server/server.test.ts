@@ -1,0 +1,398 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createApp } from './index.mjs';
+
+let server: http.Server;
+let baseUrl: string;
+let tempDir: string;
+
+const sampleWorkspaceState = {
+  files: [
+    {
+      id: 'doc-1',
+      title: 'Test Manuscript.typ',
+      folder: 'Clinical RAG',
+      style: 'APA 7th Edition',
+      wordCount: 42,
+      citationsCount: 1,
+      updatedAt: 'Just now',
+      authors: 'Dr. Test',
+      affiliation: 'Folio Lab',
+      abstract: 'Sample abstract.',
+      typstSource: '= Test Manuscript\n\n== Abstract\nSample abstract.',
+    },
+  ],
+  folders: [
+    {
+      id: 'clinical-rag',
+      name: 'Clinical RAG',
+      description: '1 manuscript',
+      manuscriptCount: 1,
+      citationCount: 1,
+      updatedAt: 'Today',
+      previewFiles: ['Test Manuscript.typ'],
+    },
+  ],
+  citations: [
+    {
+      id: 'lewis-2020',
+      title: 'RAG Paper',
+      authors: 'Lewis, P.',
+      year: 2020,
+      venue: 'NeurIPS',
+      shortVenue: 'NeurIPS',
+      publisher: 'NEURIPS',
+      publicationType: 'Conference',
+      indexTier: 'Conference',
+      listName: 'Core',
+      issnOrIsbn: '1049-5258',
+      mendeleyFolder: 'Core',
+      citedCount: 1,
+      lastSynced: 'Today',
+      citedSnippets: [],
+      bibtex: '@inproceedings{lewis2020, title={RAG Paper}, year={2020}}',
+    },
+  ],
+  citationLists: ['Core'],
+  activeDocId: 'doc-1',
+  settings: {
+    defaultStyle: 'APA 7th Edition',
+    mendeleyConnected: false,
+  },
+};
+
+function mockGeminiResponse(text: string): void {
+  const originalFetch = globalThis.fetch;
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    if (typeof input === 'string' && input.includes('generativelanguage.googleapis.com')) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    }
+    return originalFetch(input, init);
+  });
+}
+
+async function withServer(app: ReturnType<typeof createApp>, run: (url: string) => Promise<void>): Promise<void> {
+  const localServer = http.createServer(app);
+  await new Promise<void>((resolve) => {
+    localServer.listen(0, '127.0.0.1', () => {
+      resolve();
+    });
+  });
+  const addr = localServer.address() as AddressInfo;
+  try {
+    await run(`http://127.0.0.1:${String(addr.port)}`);
+  } finally {
+    await new Promise<void>((resolve) => {
+      localServer.close(() => {
+        resolve();
+      });
+    });
+  }
+}
+
+beforeAll(async () => {
+  tempDir = await mkdtemp(path.join(os.tmpdir(), 'folio-server-test-'));
+  server = http.createServer(
+    createApp({
+      workspaceFilePath: path.join(tempDir, 'workspace.json'),
+      rateLimitMax: 100,
+    }),
+  );
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      resolve();
+    });
+  });
+  const addr = server.address() as AddressInfo;
+  baseUrl = `http://127.0.0.1:${String(addr.port)}`;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => {
+    server.close(() => {
+      resolve();
+    });
+  });
+  await rm(tempDir, { recursive: true, force: true });
+});
+
+describe('Folio API server', () => {
+  it('returns health status with workspace persistence flag', async () => {
+    const res = await fetch(`${baseUrl}/api/health`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; workspacePersistence: boolean };
+    expect(body.ok).toBe(true);
+    expect(body.workspacePersistence).toBe(true);
+  });
+
+  it('returns 400 JSON error for malformed JSON body', async () => {
+    const res = await fetch(`${baseUrl}/api/ai/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid-json',
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toContain('Invalid JSON');
+  });
+
+  it('validates prompt and manuscripts on /api/ai/synthesize', async () => {
+    const emptyPrompt = await fetch(`${baseUrl}/api/ai/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '   ' }),
+    });
+    expect(emptyPrompt.status).toBe(400);
+
+    const badManuscripts = await fetch(`${baseUrl}/api/ai/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Summarize', manuscripts: 'not-an-array' }),
+    });
+    expect(badManuscripts.status).toBe(400);
+  });
+
+  it('returns 503 on /api/ai/synthesize when GEMINI_API_KEY is missing', async () => {
+    const previousKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    try {
+      const res = await fetch(`${baseUrl}/api/ai/synthesize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Summarize' }),
+      });
+      expect(res.status).toBe(503);
+    } finally {
+      if (previousKey !== undefined) {
+        process.env.GEMINI_API_KEY = previousKey;
+      }
+    }
+  });
+
+  it('filters citedPaperIds on /api/ai/synthesize and catches malformed Gemini JSON', async () => {
+    const previousKey = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    try {
+      mockGeminiResponse(JSON.stringify({ answer: 'Grounded summary.', citedPaperIds: ['lewis-2020', 123] }));
+      const okRes = await fetch(`${baseUrl}/api/ai/synthesize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Summarize' }),
+      });
+      expect(okRes.status).toBe(200);
+      const okBody = (await okRes.json()) as { answer: string; citedPaperIds: string[] };
+      expect(okBody.answer).toBe('Grounded summary.');
+      expect(okBody.citedPaperIds).toEqual(['lewis-2020']);
+
+      vi.restoreAllMocks();
+      mockGeminiResponse('not-valid-json');
+      const badJsonRes = await fetch(`${baseUrl}/api/ai/synthesize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Summarize' }),
+      });
+      expect(badJsonRes.status).toBe(502);
+    } finally {
+      if (previousKey === undefined) {
+        delete process.env.GEMINI_API_KEY;
+      } else {
+        process.env.GEMINI_API_KEY = previousKey;
+      }
+    }
+  });
+
+  it('validates mode and verdict allowlist on /api/ai/audit-citation', async () => {
+    const badMode = await fetch(`${baseUrl}/api/ai/audit-citation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instruction: 'Check', mode: 'unknown' }),
+    });
+    expect(badMode.status).toBe(400);
+
+    const previousKey = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    try {
+      mockGeminiResponse(JSON.stringify({ reply: 'Supported.', verdict: 'supported' }));
+      const validRes = await fetch(`${baseUrl}/api/ai/audit-citation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instruction: 'Check support', mode: 'entailment' }),
+      });
+      expect(validRes.status).toBe(200);
+      const validBody = (await validRes.json()) as { verdict?: string };
+      expect(validBody.verdict).toBe('supported');
+
+      vi.restoreAllMocks();
+      mockGeminiResponse(JSON.stringify({ reply: 'Unclear.', verdict: 'invented' }));
+      const strippedRes = await fetch(`${baseUrl}/api/ai/audit-citation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instruction: 'Check support', mode: 'entailment' }),
+      });
+      expect(strippedRes.status).toBe(200);
+      const strippedBody = (await strippedRes.json()) as { verdict?: string };
+      expect(strippedBody.verdict).toBeUndefined();
+    } finally {
+      if (previousKey === undefined) {
+        delete process.env.GEMINI_API_KEY;
+      } else {
+        process.env.GEMINI_API_KEY = previousKey;
+      }
+    }
+  });
+
+  it('handles Mendeley auth-url, token exchange, and document normalization', async () => {
+    const noBearer = await fetch(`${baseUrl}/api/mendeley/documents`);
+    expect(noBearer.status).toBe(401);
+
+    const previousId = process.env.MENDELEY_CLIENT_ID;
+    const previousSecret = process.env.MENDELEY_CLIENT_SECRET;
+    process.env.MENDELEY_CLIENT_ID = 'cid';
+    process.env.MENDELEY_CLIENT_SECRET = 'csecret';
+    try {
+      const authRes = await fetch(`${baseUrl}/api/mendeley/auth-url?state=abc123`);
+      expect(authRes.status).toBe(200);
+      const authBody = (await authRes.json()) as { url: string; state: string };
+      expect(authBody.state).toBe('abc123');
+      expect(authBody.url).toContain('client_id=cid');
+
+      const missingTokenRes = await fetch(`${baseUrl}/api/mendeley/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      expect(missingTokenRes.status).toBe(400);
+
+      const originalFetch = globalThis.fetch;
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        if (typeof input === 'string' && input.includes('api.mendeley.com/oauth/token')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ access_token: 'acc-1', refresh_token: 'ref-1', expires_in: 3600 }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (typeof input === 'string' && input.includes('api.mendeley.com/documents')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                {
+                  id: 'm-12345678',
+                  title: 'Clinical Triage Paper',
+                  authors: [{ first_name: 'Elena', last_name: 'Vance' }],
+                  year: 2025,
+                  source: 'Journal of Clinical AI',
+                  type: 'journal',
+                  abstract: 'Strong triage performance.',
+                },
+              ]),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (typeof input === 'string' && input.includes('api.mendeley.com/folders')) {
+          return Promise.resolve(
+            new Response(JSON.stringify([{ id: 'f-1', name: 'Triage' }]), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        return originalFetch(input, init);
+      });
+
+      const tokenRes = await fetch(`${baseUrl}/api/mendeley/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: 'auth-code' }),
+      });
+      expect(tokenRes.status).toBe(200);
+      const tokenBody = (await tokenRes.json()) as { accessToken: string; refreshToken: string };
+      expect(tokenBody.accessToken).toBe('acc-1');
+      expect(tokenBody.refreshToken).toBe('ref-1');
+
+      const docsRes = await fetch(`${baseUrl}/api/mendeley/documents`, {
+        headers: { Authorization: 'Bearer acc-1' },
+      });
+      expect(docsRes.status).toBe(200);
+      const docsBody = (await docsRes.json()) as {
+        citations: Array<{ id: string; authors: string; indexTier: string }>;
+        folders: Array<{ id: string }>;
+      };
+      expect(docsBody.citations[0]?.authors).toBe('Elena Vance');
+      expect(docsBody.citations[0]?.indexTier).toBe('Q1');
+      expect(docsBody.folders).toHaveLength(1);
+    } finally {
+      if (previousId === undefined) delete process.env.MENDELEY_CLIENT_ID;
+      else process.env.MENDELEY_CLIENT_ID = previousId;
+      if (previousSecret === undefined) delete process.env.MENDELEY_CLIENT_SECRET;
+      else process.env.MENDELEY_CLIENT_SECRET = previousSecret;
+    }
+  });
+
+  it('persists, validates, and resets workspace state on /api/workspace', async () => {
+    const emptyRes = await fetch(`${baseUrl}/api/workspace`);
+    expect(emptyRes.status).toBe(200);
+    const emptyBody = (await emptyRes.json()) as { state: null; updatedAt: null };
+    expect(emptyBody.state).toBeNull();
+
+    const invalidRes = await fetch(`${baseUrl}/api/workspace`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: { files: 'bad' } }),
+    });
+    expect(invalidRes.status).toBe(400);
+
+    const saveRes = await fetch(`${baseUrl}/api/workspace`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: sampleWorkspaceState }),
+    });
+    expect(saveRes.status).toBe(200);
+    const saveBody = (await saveRes.json()) as { state: typeof sampleWorkspaceState; updatedAt: string };
+    expect(saveBody.state.activeDocId).toBe('doc-1');
+    expect(saveBody.updatedAt).toBeTruthy();
+
+    const reloadRes = await fetch(`${baseUrl}/api/workspace`);
+    expect(reloadRes.status).toBe(200);
+    const reloadBody = (await reloadRes.json()) as { state: typeof sampleWorkspaceState };
+    expect(reloadBody.state.files[0]?.title).toBe('Test Manuscript.typ');
+
+    const resetRes = await fetch(`${baseUrl}/api/workspace/reset`, { method: 'POST' });
+    expect(resetRes.status).toBe(200);
+    const afterReset = (await (await fetch(`${baseUrl}/api/workspace`)).json()) as { state: null };
+    expect(afterReset.state).toBeNull();
+  });
+
+  it('enforces rate limits on API endpoints', async () => {
+    const app = createApp({
+      workspaceFilePath: path.join(tempDir, 'rate-limit-workspace.json'),
+      rateLimitMax: 2,
+      rateLimitWindowMs: 60000,
+    });
+    await withServer(app, async (url) => {
+      const first = await fetch(`${url}/api/mendeley/documents`);
+      const second = await fetch(`${url}/api/mendeley/documents`);
+      const third = await fetch(`${url}/api/mendeley/documents`);
+      expect(first.status).toBe(401);
+      expect(second.status).toBe(401);
+      expect(third.status).toBe(429);
+    });
+  });
+});

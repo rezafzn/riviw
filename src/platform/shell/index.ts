@@ -3,9 +3,11 @@ export const ROUTES = {
   open: '/open',
   folders: '/folders',
   savedCitations: '/citations',
+  citationsTable: '/citations/table',
   citationGroups: '/groups',
   editor: '/editor/:docId',
   citationTable: '/editor/:docId/citations',
+  mendeleyCallback: '/oauth/mendeley/callback',
 } as const;
 
 export function editorPath(docId: string): string {

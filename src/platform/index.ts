@@ -1,7 +1,7 @@
 export { tokens, type Tokens } from './tokens';
 export { ROUTES, citationTablePath, downloadTextFile, editorPath } from './shell';
+export { FolioStoreProvider } from './store';
 export {
-  FolioStoreProvider,
   useFolioStore,
   type CitationGroup,
   type CitationStyle,
@@ -10,10 +10,28 @@ export {
   type IndexTier,
   type ManuscriptFile,
   type MendeleySyncStatus,
+  type PersistedFolioState,
   type ProjectFolder,
   type PublicationType,
   type SavedCitation,
-} from './store';
+  type WorkspaceSyncStatus,
+} from './store/context';
+export {
+  loadRemoteWorkspace,
+  resetRemoteWorkspace,
+  saveRemoteWorkspace,
+  type RemoteWorkspaceRecord,
+  type RemoteWorkspaceResetResult,
+} from './integrations/workspace';
+export {
+  countManuscriptWords,
+  extractTypstCitations,
+  getTypstSectionBody,
+  parseTypstSections,
+  upsertTypstSection,
+  type ParsedTypstDocument,
+  type TypstSection,
+} from './typst';
 export {
   auditCitation,
   synthesizeWorkspace,
@@ -23,10 +41,14 @@ export {
   type SynthesizeWorkspaceResult,
 } from './integrations/ai';
 export {
+  MendeleyApiError,
   exchangeMendeleyCode,
   fetchMendeleyDocuments,
   getMendeleyAuthUrl,
+  getStoredMendeleyRefreshToken,
   getStoredMendeleyToken,
+  refreshMendeleyToken,
+  setStoredMendeleyRefreshToken,
   setStoredMendeleyToken,
 } from './integrations/mendeley';
 export {
@@ -38,10 +60,13 @@ export {
   MetricCard,
   Modal,
   PillToggle,
+  ResizeHandle,
   SearchInput,
   TextInput,
   WorkspaceLayout,
   WorkspaceSidebar,
+  usePersistedBoolean,
+  usePersistedNumber,
   type BadgeProps,
   type BadgeVariant,
   type ButtonProps,
@@ -51,6 +76,7 @@ export {
   type ModalProps,
   type PillToggleOption,
   type PillToggleProps,
+  type ResizeHandleProps,
   type SearchInputProps,
   type StateCardProps,
 } from './ui';

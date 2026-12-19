@@ -4,3 +4,4 @@ dist
 .env.*
 *.local
 .codegraph/cache
+.folio-data/

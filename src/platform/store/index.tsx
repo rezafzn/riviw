@@ -1,126 +1,30 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
+  MendeleyApiError,
   exchangeMendeleyCode,
   fetchMendeleyDocuments,
   getMendeleyAuthUrl,
+  getStoredMendeleyRefreshToken,
   getStoredMendeleyToken,
+  refreshMendeleyToken,
+  setStoredMendeleyRefreshToken,
   setStoredMendeleyToken,
 } from '../integrations/mendeley';
-
-export type CitationStyle = 'APA 7th Edition' | 'IEEE' | 'Chicago' | 'MLA 9th';
-
-export type IndexTier = 'Q1' | 'Conference' | 'Book';
-
-export type PublicationType = 'Journal' | 'Conference' | 'Book';
-
-export interface ManuscriptFile {
-  id: string;
-  title: string;
-  folder: string;
-  style: CitationStyle;
-  wordCount: number;
-  citationsCount: number;
-  updatedAt: string;
-  authors: string;
-  affiliation: string;
-  abstract: string;
-  typstSource: string;
-}
-
-export interface ProjectFolder {
-  id: string;
-  name: string;
-  description: string;
-  manuscriptCount: number;
-  citationCount: number;
-  updatedAt: string;
-  previewFiles: string[];
-}
-
-export interface CitedSnippet {
-  id: string;
-  sectionLabel: string;
-  quote: string;
-  similarityScore?: string;
-}
-
-export interface SavedCitation {
-  id: string;
-  title: string;
-  authors: string;
-  year: number;
-  venue: string;
-  shortVenue: string;
-  publisher: string;
-  publicationType: PublicationType;
-  indexTier: IndexTier;
-  listName: string;
-  issnOrIsbn: string;
-  mendeleyFolder: string;
-  citedCount: number;
-  lastSynced: string;
-  citedSnippets: CitedSnippet[];
-  bibtex: string;
-}
-
-export interface CitationGroup {
-  id: string;
-  name: string;
-  updatedAt: string;
-  paperIds: string[];
-}
-
-export interface FolioSettings {
-  defaultStyle: CitationStyle;
-  mendeleyConnected: boolean;
-}
-
-interface PersistedFolioState {
-  files: ManuscriptFile[];
-  folders: ProjectFolder[];
-  citations: SavedCitation[];
-  citationLists: string[];
-  activeDocId: string;
-  settings: FolioSettings;
-}
+import { loadRemoteWorkspace, saveRemoteWorkspace } from '../integrations/workspace';
+import {
+  FolioStoreContext,
+  type CitationGroup,
+  type CreateDocumentInput,
+  type FolioSettings,
+  type ManuscriptFile,
+  type MendeleySyncStatus,
+  type PersistedFolioState,
+  type ProjectFolder,
+  type SavedCitation,
+  type WorkspaceSyncStatus,
+} from './context';
 
 const STORAGE_KEY = 'folio:v1:state';
-
-interface CreateDocumentInput {
-  title: string;
-  folder: string;
-  style: CitationStyle;
-  typstSource?: string;
-  abstract?: string;
-  wordCount?: number;
-}
-
-export type MendeleySyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
-
-interface FolioStoreValue {
-  files: ManuscriptFile[];
-  folders: ProjectFolder[];
-  citations: SavedCitation[];
-  citationLists: string[];
-  groups: CitationGroup[];
-  activeDocId: string;
-  settings: FolioSettings;
-  mendeleySyncStatus: MendeleySyncStatus;
-  mendeleyError: string | null;
-  mendeleyLastSyncedAt: string | null;
-  setActiveDocId: (id: string) => void;
-  createDocument: (input: CreateDocumentInput) => ManuscriptFile;
-  createFolder: (input: { name: string; description: string }) => ProjectFolder;
-  createCitationList: (name: string) => void;
-  assignCitationList: (citationId: string, listName: string) => void;
-  updateDocumentContent: (docId: string, patch: Partial<Pick<ManuscriptFile, 'title' | 'style' | 'typstSource' | 'abstract'>>) => void;
-  updateSettings: (patch: Partial<FolioSettings>) => void;
-  connectMendeley: () => Promise<void>;
-  disconnectMendeley: () => void;
-  syncMendeleyLibrary: () => Promise<boolean>;
-  importMendeleyDrafts: () => Promise<ManuscriptFile | null>;
-  resetWorkspace: () => void;
-}
 
 const initialFiles: ManuscriptFile[] = [
   {
@@ -422,8 +326,6 @@ function loadInitialState(): PersistedFolioState {
   }
 }
 
-const FolioStoreContext = createContext<FolioStoreValue | null>(null);
-
 export function FolioStoreProvider({ children }: { children: ReactNode }) {
   const [initial] = useState<PersistedFolioState>(loadInitialState);
   const [files, setFiles] = useState<ManuscriptFile[]>(initial.files);
@@ -435,6 +337,9 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
   const [mendeleySyncStatus, setMendeleySyncStatus] = useState<MendeleySyncStatus>('idle');
   const [mendeleyError, setMendeleyError] = useState<string | null>(null);
   const [mendeleyLastSyncedAt, setMendeleyLastSyncedAt] = useState<string | null>(null);
+  const [workspaceSyncStatus, setWorkspaceSyncStatus] = useState<WorkspaceSyncStatus>('idle');
+  const [workspaceSyncError, setWorkspaceSyncError] = useState<string | null>(null);
+  const [workspaceLastSyncedAt, setWorkspaceLastSyncedAt] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -506,7 +411,7 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
 
   const updateDocumentContent = (
     docId: string,
-    patch: Partial<Pick<ManuscriptFile, 'title' | 'style' | 'typstSource' | 'abstract'>>,
+    patch: Partial<Pick<ManuscriptFile, 'title' | 'style' | 'typstSource' | 'abstract' | 'wordCount' | 'citationsCount'>>,
   ): void => {
     setFiles((prev) =>
       prev.map((file) =>
@@ -534,6 +439,9 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
     void exchangeMendeleyCode(code)
       .then((token) => {
         setStoredMendeleyToken(token.accessToken);
+        if (token.refreshToken) {
+          setStoredMendeleyRefreshToken(token.refreshToken);
+        }
         setSettings((prev) => ({ ...prev, mendeleyConnected: true }));
         setMendeleyError(null);
         window.history.replaceState({}, document.title, '/');
@@ -557,6 +465,7 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
 
   const disconnectMendeley = (): void => {
     setStoredMendeleyToken(null);
+    setStoredMendeleyRefreshToken(null);
     setSettings((prev) => ({ ...prev, mendeleyConnected: false }));
     setMendeleySyncStatus('idle');
     setMendeleyError(null);
@@ -572,7 +481,22 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
     setMendeleySyncStatus('syncing');
     setMendeleyError(null);
     try {
-      const result = await fetchMendeleyDocuments(token);
+      let result;
+      try {
+        result = await fetchMendeleyDocuments(token);
+      } catch (err) {
+        const refresh = getStoredMendeleyRefreshToken();
+        if (err instanceof MendeleyApiError && err.status === 401 && refresh) {
+          const refreshed = await refreshMendeleyToken(refresh);
+          setStoredMendeleyToken(refreshed.accessToken);
+          if (refreshed.refreshToken) {
+            setStoredMendeleyRefreshToken(refreshed.refreshToken);
+          }
+          result = await fetchMendeleyDocuments(refreshed.accessToken);
+        } else {
+          throw err;
+        }
+      }
       if (result.citations.length > 0) {
         setCitations((prev) => {
           const existingIds = new Set(prev.map((c) => c.id));
@@ -602,6 +526,51 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
       folder: folders[0]?.name ?? 'Clinical RAG',
       style: settings.defaultStyle,
     });
+  };
+
+  const saveWorkspaceToServer = async (): Promise<boolean> => {
+    setWorkspaceSyncStatus('saving');
+    setWorkspaceSyncError(null);
+    try {
+      const saved = await saveRemoteWorkspace({
+        files,
+        folders,
+        citations,
+        citationLists,
+        activeDocId,
+        settings,
+      });
+      setWorkspaceLastSyncedAt(saved.updatedAt);
+      setWorkspaceSyncStatus('saved');
+      return true;
+    } catch (err) {
+      setWorkspaceSyncStatus('error');
+      setWorkspaceSyncError(err instanceof Error ? err.message : 'Failed to save workspace to server.');
+      return false;
+    }
+  };
+
+  const loadWorkspaceFromServer = async (): Promise<boolean> => {
+    setWorkspaceSyncStatus('loading');
+    setWorkspaceSyncError(null);
+    try {
+      const remote = await loadRemoteWorkspace();
+      if (remote.state) {
+        setFiles(remote.state.files);
+        setFolders(remote.state.folders);
+        setCitations(remote.state.citations);
+        setCitationLists(remote.state.citationLists);
+        setActiveDocId(remote.state.activeDocId);
+        setSettings(remote.state.settings);
+        setWorkspaceLastSyncedAt(remote.updatedAt);
+      }
+      setWorkspaceSyncStatus('saved');
+      return Boolean(remote.state);
+    } catch (err) {
+      setWorkspaceSyncStatus('error');
+      setWorkspaceSyncError(err instanceof Error ? err.message : 'Failed to load workspace from server.');
+      return false;
+    }
   };
 
   const resetWorkspace = (): void => {
@@ -638,6 +607,9 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
         mendeleySyncStatus,
         mendeleyError,
         mendeleyLastSyncedAt,
+        workspaceSyncStatus,
+        workspaceSyncError,
+        workspaceLastSyncedAt,
         setActiveDocId,
         createDocument,
         createFolder,
@@ -649,18 +621,12 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
         disconnectMendeley,
         syncMendeleyLibrary,
         importMendeleyDrafts,
+        saveWorkspaceToServer,
+        loadWorkspaceFromServer,
         resetWorkspace,
       }}
     >
       {children}
     </FolioStoreContext.Provider>
   );
-}
-
-export function useFolioStore(): FolioStoreValue {
-  const ctx = useContext(FolioStoreContext);
-  if (!ctx) {
-    throw new Error('useFolioStore must be used inside FolioStoreProvider');
-  }
-  return ctx;
 }
