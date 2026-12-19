@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import express from 'express';
 import { createWorkspaceStore } from './workspaceStore.mjs';
@@ -411,13 +413,33 @@ export function createApp(options = {}) {
     }
   });
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  const resolvedStaticDir = path.resolve(
+    options.staticDir || process.env.FOLIO_STATIC_DIR?.trim() || path.resolve(process.cwd(), 'dist'),
+  );
+  const indexHtmlPath = path.join(resolvedStaticDir, 'index.html');
+  if (existsSync(indexHtmlPath)) {
+    app.use(express.static(resolvedStaticDir));
+    app.use((req, res, next) => {
+      if ((req.method !== 'GET' && req.method !== 'HEAD') || req.path === '/api' || req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
+      res.sendFile(indexHtmlPath);
+    });
+  }
+
   return app;
 }
 
 const isEntrypoint = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isEntrypoint) {
   const port = Number(process.env.PORT ?? 8787);
-  createApp().listen(port, () => {
-    console.log(`Folio API server listening on http://localhost:${String(port)}`);
+  const host = process.env.HOST?.trim() || '127.0.0.1';
+  createApp().listen(port, host, () => {
+    console.log(`Folio server listening on http://${host}:${String(port)}`);
   });
 }

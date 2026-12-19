@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -393,6 +393,57 @@ describe('Folio API server', () => {
       expect(first.status).toBe(401);
       expect(second.status).toBe(401);
       expect(third.status).toBe(429);
+    });
+  });
+
+  it('accepts saving and restoring a blank workspace on /api/workspace', async () => {
+    const blankState = {
+      files: [],
+      folders: [],
+      citations: [],
+      citationLists: [],
+      activeDocId: '',
+      settings: {
+        defaultStyle: 'APA 7th Edition',
+        mendeleyConnected: false,
+      },
+    };
+    const saveRes = await fetch(`${baseUrl}/api/workspace`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: blankState }),
+    });
+    expect(saveRes.status).toBe(200);
+    const reloadRes = await fetch(`${baseUrl}/api/workspace`);
+    expect(reloadRes.status).toBe(200);
+    const reloadBody = (await reloadRes.json()) as { state: typeof blankState };
+    expect(reloadBody.state.files).toEqual([]);
+    expect(reloadBody.state.activeDocId).toBe('');
+  });
+
+  it('serves static assets, falls back to index.html for SPA routes, and returns 404 JSON for unknown /api routes', async () => {
+    const staticDir = path.join(tempDir, 'dist');
+    await mkdir(path.join(staticDir, 'assets'), { recursive: true });
+    await writeFile(path.join(staticDir, 'index.html'), '<!doctype html><html><body>Folio SPA</body></html>', 'utf8');
+    await writeFile(path.join(staticDir, 'assets', 'app.js'), 'console.log("folio");', 'utf8');
+
+    const app = createApp({
+      workspaceFilePath: path.join(tempDir, 'static-workspace.json'),
+      staticDir,
+    });
+    await withServer(app, async (url) => {
+      const assetRes = await fetch(`${url}/assets/app.js`);
+      expect(assetRes.status).toBe(200);
+      expect(await assetRes.text()).toContain('console.log("folio")');
+
+      const spaRes = await fetch(`${url}/editor/doc-1`);
+      expect(spaRes.status).toBe(200);
+      expect(await spaRes.text()).toContain('Folio SPA');
+
+      const missingApiRes = await fetch(`${url}/api/does-not-exist`);
+      expect(missingApiRes.status).toBe(404);
+      const missingApiBody = (await missingApiRes.json()) as { error: string };
+      expect(missingApiBody.error).toBe('API endpoint not found.');
     });
   });
 });

@@ -235,6 +235,18 @@ describe('platform ui and store', () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            updatedAt: null,
+            state: null,
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(
         new Response(JSON.stringify({ updatedAt: '2026-12-19T12:00:00.000Z' }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -275,7 +287,70 @@ describe('platform ui and store', () => {
     await user.click(screen.getByRole('button', { name: 'Restore from server' }));
     await user.click(screen.getByRole('button', { name: 'Reset server backup' }));
     expect(await screen.findByText('Not synced')).toBeInTheDocument();
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    fetchSpy.mockRestore();
+  });
+
+  it('auto-hydrates remote workspace state, auto-saves changes, and supports starting a blank workspace', async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    const remoteState = {
+      files: [
+        {
+          id: 'remote-doc-1',
+          title: 'Remote Paper.typ',
+          folder: 'Remote',
+          style: 'IEEE',
+          wordCount: 100,
+          citationsCount: 0,
+          updatedAt: 'Today',
+          authors: 'Dr. Remote',
+          affiliation: 'Lab',
+          abstract: 'Remote abstract.',
+          typstSource: '= Remote Paper',
+        },
+      ],
+      folders: [],
+      citations: [],
+      citationLists: [],
+      activeDocId: 'remote-doc-1',
+      settings: {
+        defaultStyle: 'IEEE',
+        mendeleyConnected: false,
+      },
+    };
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ state: remoteState, updatedAt: '2026-12-20T00:00:00.000Z' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ state: null, updatedAt: '2026-12-20T00:01:00.000Z' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+    render(
+      <MemoryRouter>
+        <FolioStoreProvider>
+          <WorkspaceSidebar />
+          <StoreHarness />
+        </FolioStoreProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId('file-count')).toHaveTextContent('1');
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Start blank workspace' }));
+    expect(screen.getByTestId('file-count')).toHaveTextContent('0');
+    expect(await screen.findByText('Last synced: 2026-12-20T00:01:00.000Z')).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls[1]?.[0]).toBe('/api/workspace');
+    expect(fetchSpy.mock.calls[1]?.[1]?.method).toBe('PUT');
     fetchSpy.mockRestore();
   });
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   MendeleyApiError,
   exchangeMendeleyCode,
@@ -25,6 +25,7 @@ import {
 } from './context';
 
 const STORAGE_KEY = 'folio:v1:state';
+const AUTO_SAVE_DEBOUNCE_MS = 400;
 
 const initialFiles: ManuscriptFile[] = [
   {
@@ -314,7 +315,7 @@ function loadInitialState(): PersistedFolioState {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedFolioState>;
     return {
-      files: Array.isArray(parsed.files) && parsed.files.length > 0 ? parsed.files : fallback.files,
+      files: Array.isArray(parsed.files) ? parsed.files : fallback.files,
       folders: Array.isArray(parsed.folders) ? parsed.folders : fallback.folders,
       citations: Array.isArray(parsed.citations) ? parsed.citations : fallback.citations,
       citationLists: Array.isArray(parsed.citationLists) ? parsed.citationLists : fallback.citationLists,
@@ -340,6 +341,51 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
   const [workspaceSyncStatus, setWorkspaceSyncStatus] = useState<WorkspaceSyncStatus>('idle');
   const [workspaceSyncError, setWorkspaceSyncError] = useState<string | null>(null);
   const [workspaceLastSyncedAt, setWorkspaceLastSyncedAt] = useState<string | null>(null);
+  const hydratedRef = useRef(false);
+  const skipNextAutoSaveRef = useRef(false);
+  const lastPersistedJsonRef = useRef<string | null>(null);
+  const autoSaveAbortRef = useRef<AbortController | null>(null);
+  const initialSnapshotRef = useRef<string>(
+    JSON.stringify({
+      files: initial.files,
+      folders: initial.folders,
+      citations: initial.citations,
+      citationLists: initial.citationLists,
+      activeDocId: initial.activeDocId,
+      settings: initial.settings,
+    }),
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadRemoteWorkspace(controller.signal)
+      .then((remote) => {
+        if (controller.signal.aborted) return;
+        if (remote.state) {
+          skipNextAutoSaveRef.current = true;
+          lastPersistedJsonRef.current = JSON.stringify(remote.state);
+          setFiles(remote.state.files);
+          setFolders(remote.state.folders);
+          setCitations(remote.state.citations);
+          setCitationLists(remote.state.citationLists);
+          setActiveDocId(remote.state.activeDocId);
+          setSettings(remote.state.settings);
+          setWorkspaceLastSyncedAt(remote.updatedAt);
+          setWorkspaceSyncStatus('saved');
+        } else {
+          lastPersistedJsonRef.current = initialSnapshotRef.current;
+        }
+        hydratedRef.current = true;
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        lastPersistedJsonRef.current = initialSnapshotRef.current;
+        hydratedRef.current = true;
+      });
+    return () => {
+      controller.abort();
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -355,6 +401,49 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
     } catch {
       return;
     }
+  }, [files, folders, citations, citationLists, activeDocId, settings]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const payload: PersistedFolioState = {
+      files,
+      folders,
+      citations,
+      citationLists,
+      activeDocId,
+      settings,
+    };
+    const snapshot = JSON.stringify(payload);
+    if (skipNextAutoSaveRef.current) {
+      skipNextAutoSaveRef.current = false;
+      return;
+    }
+    if (snapshot === lastPersistedJsonRef.current) return;
+
+    autoSaveAbortRef.current?.abort();
+    const timer = window.setTimeout(() => {
+      const controller = new AbortController();
+      autoSaveAbortRef.current = controller;
+      setWorkspaceSyncStatus('saving');
+      setWorkspaceSyncError(null);
+      void saveRemoteWorkspace(payload, controller.signal)
+        .then((saved) => {
+          if (controller.signal.aborted) return;
+          lastPersistedJsonRef.current = snapshot;
+          setWorkspaceLastSyncedAt(saved.updatedAt);
+          setWorkspaceSyncStatus('saved');
+        })
+        .catch((err: unknown) => {
+          if (controller.signal.aborted) return;
+          setWorkspaceSyncStatus('error');
+          setWorkspaceSyncError(err instanceof Error ? err.message : 'Failed to auto-save workspace to server.');
+        });
+    }, AUTO_SAVE_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+      autoSaveAbortRef.current?.abort();
+    };
   }, [files, folders, citations, citationLists, activeDocId, settings]);
 
   const createDocument = (input: CreateDocumentInput): ManuscriptFile => {
@@ -531,15 +620,17 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
   const saveWorkspaceToServer = async (): Promise<boolean> => {
     setWorkspaceSyncStatus('saving');
     setWorkspaceSyncError(null);
+    const payload: PersistedFolioState = {
+      files,
+      folders,
+      citations,
+      citationLists,
+      activeDocId,
+      settings,
+    };
     try {
-      const saved = await saveRemoteWorkspace({
-        files,
-        folders,
-        citations,
-        citationLists,
-        activeDocId,
-        settings,
-      });
+      const saved = await saveRemoteWorkspace(payload);
+      lastPersistedJsonRef.current = JSON.stringify(payload);
       setWorkspaceLastSyncedAt(saved.updatedAt);
       setWorkspaceSyncStatus('saved');
       return true;
@@ -556,6 +647,8 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
     try {
       const remote = await loadRemoteWorkspace();
       if (remote.state) {
+        skipNextAutoSaveRef.current = true;
+        lastPersistedJsonRef.current = JSON.stringify(remote.state);
         setFiles(remote.state.files);
         setFolders(remote.state.folders);
         setCitations(remote.state.citations);
@@ -578,6 +671,7 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
     setWorkspaceSyncError(null);
     try {
       await resetRemoteWorkspace();
+      lastPersistedJsonRef.current = null;
       setWorkspaceLastSyncedAt(null);
       setWorkspaceSyncStatus('idle');
       return true;
@@ -586,6 +680,14 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
       setWorkspaceSyncError(err instanceof Error ? err.message : 'Failed to reset server workspace.');
       return false;
     }
+  };
+
+  const startBlankWorkspace = (): void => {
+    setFiles([]);
+    setFolders([]);
+    setCitations([]);
+    setCitationLists([]);
+    setActiveDocId('');
   };
 
   const resetWorkspace = (): void => {
@@ -639,6 +741,7 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
         saveWorkspaceToServer,
         loadWorkspaceFromServer,
         resetServerWorkspace,
+        startBlankWorkspace,
         resetWorkspace,
       }}
     >

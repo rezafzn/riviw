@@ -121,6 +121,7 @@ export interface FolioStoreValue {
   saveWorkspaceToServer: () => Promise<boolean>;
   loadWorkspaceFromServer: () => Promise<boolean>;
   resetServerWorkspace: () => Promise<boolean>;
+  startBlankWorkspace: () => void;
   resetWorkspace: () => void;
 }
 

@@ -111,6 +111,7 @@ export function WorkspaceSidebar() {
     saveWorkspaceToServer,
     loadWorkspaceFromServer,
     resetServerWorkspace,
+    startBlankWorkspace,
     resetWorkspace,
   } = useFolioStore();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -505,16 +506,27 @@ export function WorkspaceSidebar() {
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                resetWorkspace();
-              }}
-            >
-              Reset demo data
-            </Button>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  startBlankWorkspace();
+                }}
+              >
+                Start blank workspace
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  resetWorkspace();
+                }}
+              >
+                Reset demo data
+              </Button>
+            </div>
             <Button
               variant="primary"
               size="sm"

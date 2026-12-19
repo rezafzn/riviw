@@ -23,8 +23,8 @@ export function validateWorkspaceState(raw) {
   if (!Array.isArray(raw.citationLists) || raw.citationLists.some((name) => typeof name !== 'string')) {
     return { valid: false, error: 'Workspace citationLists must be an array of strings.' };
   }
-  if (typeof raw.activeDocId !== 'string' || !raw.activeDocId.trim()) {
-    return { valid: false, error: 'Workspace activeDocId must be a non-empty string.' };
+  if (typeof raw.activeDocId !== 'string' || (raw.files.length > 0 && !raw.activeDocId.trim())) {
+    return { valid: false, error: 'Workspace activeDocId must be a non-empty string when files are present.' };
   }
   if (
     !isPlainObject(raw.settings) ||
