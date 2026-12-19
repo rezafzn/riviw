@@ -1,16 +1,19 @@
 import { useState, type SyntheticEvent } from 'react';
-import { ArrowRight, FileText, Plus, Sparkles, Table2, X } from 'lucide-react';
+import { ArrowUp, FileText, Plus, Sparkles, Table2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Badge,
   Button,
   EmptyState,
   ErrorState,
+  LoadingState,
   Modal,
   SearchInput,
   TextInput,
   WorkspaceLayout,
   citationTablePath,
   editorPath,
+  synthesizeWorkspace,
   tokens,
   useFolioStore,
   type CitationStyle,
@@ -21,7 +24,9 @@ export function WorkspaceFilesPage() {
   const { files, folders, citations, activeDocId, createDocument } = useFolioStore();
   const [filterQuery, setFilterQuery] = useState('');
   const [prompt, setPrompt] = useState('');
+  const [isMentionOpen, setIsMentionOpen] = useState(false);
   const [promptError, setPromptError] = useState<string | null>(null);
+  const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [synthesisAnswer, setSynthesisAnswer] = useState<string | null>(null);
   const [isNewDocOpen, setIsNewDocOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -36,7 +41,7 @@ export function WorkspaceFilesPage() {
       file.style.toLowerCase().includes(normalizedQuery),
   );
 
-  const handleAskSubmit = (e: SyntheticEvent<HTMLFormElement>) => {
+  const handleAskSubmit = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed) {
@@ -44,9 +49,30 @@ export function WorkspaceFilesPage() {
       return;
     }
     setPromptError(null);
-    setSynthesisAnswer(
-      `Across ${String(files.length)} manuscripts and ${String(citations.length)} saved citations: "${trimmed}" aligns with your Clinical RAG findings (Lewis et al., 2020; Singhal et al., 2023).`,
-    );
+    setSynthesisAnswer(null);
+    setIsSynthesizing(true);
+    try {
+      const result = await synthesizeWorkspace({
+        prompt: trimmed,
+        manuscripts: files.map((f) => ({
+          id: f.id,
+          title: f.title,
+          abstract: f.abstract,
+          style: f.style,
+        })),
+        citations: citations.map((c) => ({
+          id: c.id,
+          title: c.title,
+          authors: c.authors,
+          year: c.year,
+        })),
+      });
+      setSynthesisAnswer(result.answer);
+    } catch (err) {
+      setPromptError(err instanceof Error ? err.message : 'Folio AI synthesis request failed.');
+    } finally {
+      setIsSynthesizing(false);
+    }
   };
 
   const handleCreateDocument = (e: SyntheticEvent<HTMLFormElement>) => {
@@ -96,6 +122,7 @@ export function WorkspaceFilesPage() {
                   fontSize: tokens.typeScale.h2.fontSize,
                   lineHeight: tokens.typeScale.h2.lineHeight,
                   fontWeight: tokens.fontWeight.bold,
+                  letterSpacing: '-0.2px',
                   color: tokens.colors.text.primary,
                 }}
               >
@@ -129,9 +156,7 @@ export function WorkspaceFilesPage() {
           <div
             style={{
               borderRadius: tokens.radius.prompt,
-              backgroundColor: tokens.colors.surface.white,
-              border: `1px solid ${tokens.colors.border.default}`,
-              boxShadow: tokens.shadow.card,
+              backgroundColor: tokens.colors.surface.subtle,
               padding: `${tokens.spacing[4]} ${tokens.spacing[5]}`,
               display: 'flex',
               flexDirection: 'column',
@@ -144,10 +169,11 @@ export function WorkspaceFilesPage() {
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: tokens.spacing[4],
+                padding: `0 ${tokens.spacing[1]}`,
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
-                <Sparkles size={18} style={{ color: tokens.colors.brand.primary }} />
+                <Sparkles size={20} style={{ color: tokens.colors.brand.primary }} />
                 <h2
                   style={{
                     margin: 0,
@@ -155,6 +181,7 @@ export function WorkspaceFilesPage() {
                     fontSize: tokens.typeScale.xl.fontSize,
                     lineHeight: tokens.typeScale.xl.lineHeight,
                     fontWeight: tokens.fontWeight.bold,
+                    letterSpacing: '-0.1px',
                     color: tokens.colors.text.primary,
                   }}
                 >
@@ -166,7 +193,7 @@ export function WorkspaceFilesPage() {
                   fontFamily: tokens.fontFamily,
                   fontSize: tokens.typeScale.smRelaxed.fontSize,
                   lineHeight: tokens.typeScale.smRelaxed.lineHeight,
-                  color: tokens.colors.text.muted,
+                  color: tokens.colors.text.secondary,
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
@@ -174,58 +201,144 @@ export function WorkspaceFilesPage() {
               </span>
             </div>
 
-            <form
-              onSubmit={handleAskSubmit}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: tokens.spacing[2],
-                height: '48px',
-                padding: `0 ${tokens.spacing[2]}`,
-                borderRadius: tokens.radius.panel,
-                backgroundColor: tokens.colors.surface.subtle,
-                border: `1px solid ${tokens.colors.border.default}`,
-              }}
-            >
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setPrompt((prev) => (prev ? `${prev} @Paper ` : '@Paper '));
-                  setPromptError(null);
+            <div style={{ position: 'relative' }}>
+              <form
+                onSubmit={(e) => {
+                  void handleAskSubmit(e);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  height: '48px',
+                  padding: '8px 8px 8px 10px',
+                  borderRadius: tokens.radius.pill,
+                  backgroundColor: tokens.colors.surface.white,
+                  boxShadow: tokens.shadow.card,
+                  boxSizing: 'border-box',
                 }}
               >
-                @ Paper
-              </Button>
-              <input
-                type="text"
-                aria-label="Ask Folio AI"
-                value={prompt}
-                onChange={(e) => {
-                  setPrompt(e.target.value);
-                  if (promptError) setPromptError(null);
-                }}
-                placeholder="Ask a question, pull a quote, or type @ to link a source..."
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: '32px',
-                  border: 'none',
-                  backgroundColor: tokens.colors.border.transparent,
-                  color: tokens.colors.text.primary,
-                  fontFamily: tokens.fontFamily,
-                  fontSize: tokens.typeScale.sm.fontSize,
-                  outline: 'none',
-                }}
-              />
-              <Button type="submit" variant="primary" size="sm" icon={<ArrowRight size={14} />}>
-                Ask
-              </Button>
-            </form>
+                <Button
+                  variant="mint"
+                  size="sm"
+                  shape="pill"
+                  onClick={() => {
+                    setPrompt((prev) => (prev ? `${prev} @` : '@'));
+                    setIsMentionOpen((prev) => !prev);
+                    setPromptError(null);
+                  }}
+                >
+                  @ Paper
+                </Button>
+                <input
+                  type="text"
+                  aria-label="Ask Folio AI"
+                  value={prompt}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPrompt(next);
+                    setIsMentionOpen(next.endsWith('@'));
+                    if (promptError) setPromptError(null);
+                  }}
+                  placeholder="Ask a question, pull a quote, or type @ to link a source..."
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: '32px',
+                    border: 'none',
+                    backgroundColor: tokens.colors.border.transparent,
+                    color: tokens.colors.text.primary,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.base.fontSize,
+                    outline: 'none',
+                  }}
+                />
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  shape="pill"
+                  disabled={isSynthesizing}
+                  icon={<ArrowUp size={16} />}
+                  iconPosition="right"
+                  style={{
+                    paddingLeft: tokens.spacing[4],
+                    paddingRight: tokens.spacing[4],
+                    fontSize: tokens.typeScale.base.fontSize,
+                    lineHeight: tokens.typeScale.base.lineHeight,
+                    fontWeight: tokens.fontWeight.bold,
+                    gap: '6px',
+                  }}
+                >
+                  {isSynthesizing ? 'Asking...' : 'Ask'}
+                </Button>
+              </form>
+
+              {isMentionOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Paper mentions"
+                  style={{
+                    position: 'absolute',
+                    top: '56px',
+                    left: '0',
+                    zIndex: 20,
+                    width: '420px',
+                    maxWidth: '100%',
+                    borderRadius: tokens.radius.card,
+                    backgroundColor: tokens.colors.surface.white,
+                    border: `1px solid ${tokens.colors.border.default}`,
+                    boxShadow: tokens.shadow.card,
+                    padding: tokens.spacing[2],
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: tokens.spacing[1],
+                  }}
+                >
+                  {citations.map((paper) => {
+                    const firstAuthor = paper.authors.split(',')[0] ?? paper.authors;
+                    const mentionLabel = `${firstAuthor} et al. (${String(paper.year)})`;
+                    return (
+                      <button
+                        key={paper.id}
+                        type="button"
+                        role="option"
+                        aria-selected={false}
+                        onClick={() => {
+                          setPrompt((prev) => `${prev.replace(/@\s*$/, '')}@${mentionLabel} `);
+                          setIsMentionOpen(false);
+                        }}
+                        style={{
+                          textAlign: 'left',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '2px',
+                          padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                          borderRadius: tokens.radius.control,
+                          border: 'none',
+                          backgroundColor: tokens.colors.border.transparent,
+                          cursor: 'pointer',
+                          fontFamily: tokens.fontFamily,
+                        }}
+                      >
+                        <span style={{ fontSize: tokens.typeScale.xs.fontSize, fontWeight: tokens.fontWeight.bold, color: tokens.colors.text.primary }}>
+                          {paper.title}
+                        </span>
+                        <span style={{ fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.secondary }}>
+                          @{mentionLabel} · {paper.shortVenue}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {isSynthesizing && <LoadingState label="Synthesizing across workspace..." />}
 
             {promptError && (
               <ErrorState
-                title="Empty prompt"
+                title="AI synthesis error"
                 description={promptError}
               />
             )}
@@ -300,6 +413,7 @@ export function WorkspaceFilesPage() {
                   fontSize: tokens.typeScale.xl.fontSize,
                   lineHeight: tokens.typeScale.xl.lineHeight,
                   fontWeight: tokens.fontWeight.bold,
+                  letterSpacing: '-0.1px',
                   color: tokens.colors.text.primary,
                 }}
               >
@@ -310,7 +424,7 @@ export function WorkspaceFilesPage() {
                   fontFamily: tokens.fontFamily,
                   fontSize: tokens.typeScale.xs.fontSize,
                   lineHeight: tokens.typeScale.xs.lineHeight,
-                  color: tokens.colors.text.muted,
+                  color: tokens.colors.text.secondary,
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
@@ -359,7 +473,7 @@ export function WorkspaceFilesPage() {
           ) : (
             <div
               style={{
-                borderRadius: tokens.radius.card,
+                borderRadius: tokens.radius.panel,
                 border: `1px solid ${tokens.colors.border.default}`,
                 backgroundColor: tokens.colors.surface.white,
                 overflow: 'hidden',
@@ -383,61 +497,89 @@ export function WorkspaceFilesPage() {
                       textAlign: 'left',
                     }}
                   >
-                    <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.bold }}>
+                    <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>
                       Document
                     </th>
-                    <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.bold }}>
+                    <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>
                       Folder
                     </th>
-                    <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.bold }}>
+                    <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>
                       Style
                     </th>
-                    <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.bold }}>
+                    <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular, textAlign: 'right' }}>
                       Length
                     </th>
-                    <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.bold }}>
+                    <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular, textAlign: 'right' }}>
                       Updated
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredFiles.map((file) => (
-                    <tr
-                      key={file.id}
-                      onClick={() => {
-                        void navigate(editorPath(file.id));
-                      }}
-                      style={{
-                        borderBottom: `1px solid ${tokens.colors.border.default}`,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <td style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, color: tokens.colors.text.primary, fontWeight: tokens.fontWeight.bold }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[2] }}>
-                          <FileText size={16} style={{ color: tokens.colors.brand.primary, flexShrink: 0 }} />
-                          <span>{file.title}</span>
-                        </span>
-                      </td>
-                      <td style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, color: tokens.colors.text.secondary }}>
-                        {file.folder}
-                      </td>
-                      <td style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, color: tokens.colors.text.secondary }}>
-                        {file.style === 'APA 7th Edition' ? 'APA 7th' : file.style}
-                      </td>
-                      <td
+                  {filteredFiles.map((file, index) => {
+                    const isActiveDoc = file.id === activeDocId;
+                    return (
+                      <tr
+                        key={file.id}
+                        onClick={() => {
+                          void navigate(editorPath(file.id));
+                        }}
                         style={{
-                          padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
-                          color: tokens.colors.text.secondary,
-                          fontVariantNumeric: 'tabular-nums',
+                          borderTop: index === 0 ? 'none' : `1px solid ${tokens.colors.border.default}`,
+                          cursor: 'pointer',
                         }}
                       >
-                        {file.wordCount.toLocaleString()} words · {file.citationsCount} cites
-                      </td>
-                      <td style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, color: tokens.colors.text.muted }}>
-                        {file.updatedAt}
-                      </td>
-                    </tr>
-                  ))}
+                        <td
+                          style={{
+                            padding: `${tokens.spacing[4]} ${tokens.spacing[4]}`,
+                            color: isActiveDoc ? tokens.colors.brand.primary : tokens.colors.text.primary,
+                            fontSize: isActiveDoc ? tokens.typeScale.sm.fontSize : tokens.typeScale.base.fontSize,
+                            lineHeight: isActiveDoc ? tokens.typeScale.sm.lineHeight : tokens.typeScale.baseRelaxed.lineHeight,
+                            fontWeight: tokens.fontWeight.regular,
+                          }}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                            <FileText
+                              size={18}
+                              style={{
+                                color: isActiveDoc ? tokens.colors.brand.primary : tokens.colors.text.secondary,
+                                flexShrink: 0,
+                              }}
+                            />
+                            <span>{file.title}</span>
+                          </span>
+                        </td>
+                        <td style={{ padding: `${tokens.spacing[4]} ${tokens.spacing[4]}`, color: tokens.colors.text.secondary }}>
+                          {file.folder}
+                        </td>
+                        <td style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}` }}>
+                          <Badge variant={file.style === 'APA 7th Edition' ? 'mint' : 'neutral'}>
+                            {file.style === 'APA 7th Edition' ? 'APA 7th' : file.style}
+                          </Badge>
+                        </td>
+                        <td
+                          style={{
+                            padding: `${tokens.spacing[4]} ${tokens.spacing[4]}`,
+                            color: tokens.colors.text.secondary,
+                            fontSize: tokens.typeScale.xs.fontSize,
+                            lineHeight: tokens.typeScale.xs.lineHeight,
+                            textAlign: 'right',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {file.wordCount.toLocaleString()} words · {file.citationsCount} cites
+                        </td>
+                        <td
+                          style={{
+                            padding: `${tokens.spacing[4]} ${tokens.spacing[4]}`,
+                            color: tokens.colors.text.secondary,
+                            textAlign: 'right',
+                          }}
+                        >
+                          {file.updatedAt}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

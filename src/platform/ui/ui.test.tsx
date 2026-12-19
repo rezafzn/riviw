@@ -109,6 +109,7 @@ describe('platform ui and store', () => {
   });
 
   it('mutates store state for documents, folders, and citation lists', async () => {
+    window.localStorage.clear();
     const user = userEvent.setup();
     render(
       <FolioStoreProvider>
@@ -130,5 +131,27 @@ describe('platform ui and store', () => {
 
     await user.click(screen.getByRole('button', { name: 'reassign' }));
     expect(screen.getByTestId('first-citation-list')).toHaveTextContent('Triage Benchmarks');
+    expect(window.localStorage.getItem('folio:v1:state')).toContain('Triage Benchmarks');
+  });
+
+  it('opens Workspace settings modal and updates default style', async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <FolioStoreProvider>
+          <WorkspaceSidebar />
+        </FolioStoreProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(screen.getByRole('dialog', { name: 'Workspace settings' })).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Default citation style'), 'IEEE');
+    expect(window.localStorage.getItem('folio:v1:state')).toContain('"defaultStyle":"IEEE"');
+
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('dialog', { name: 'Workspace settings' })).not.toBeInTheDocument();
   });
 });

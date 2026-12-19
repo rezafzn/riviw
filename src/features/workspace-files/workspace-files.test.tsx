@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { vi } from 'vitest';
 import { FolioStoreProvider } from '../../platform';
 import { WorkspaceFilesPage } from './index';
 
@@ -41,13 +42,26 @@ describe('WorkspaceFilesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Ask' }));
     expect(screen.getByRole('alert')).toHaveTextContent('Enter a question');
 
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          answer: 'Clinical RAG synthesis completed.',
+          citedPaperIds: ['lewis-2020'],
+          model: 'gemini-2.5-flash',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
     await user.click(screen.getByRole('button', { name: '@ Paper' }));
     await user.type(screen.getByLabelText('Ask Folio AI'), 'Compare RAG baselines');
     await user.click(screen.getByRole('button', { name: 'Ask' }));
 
-    expect(screen.getByRole('region', { name: 'AI synthesis' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'AI synthesis' })).toBeInTheDocument();
+    expect(screen.getByText('Clinical RAG synthesis completed.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Dismiss synthesis' }));
     expect(screen.queryByRole('region', { name: 'AI synthesis' })).not.toBeInTheDocument();
+    fetchSpy.mockRestore();
   });
 
   it('opens New manuscript modal and creates a document', async () => {
@@ -61,5 +75,21 @@ describe('WorkspaceFilesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Create & open' }));
 
     expect(screen.queryByRole('dialog', { name: 'New manuscript' })).not.toBeInTheDocument();
+  });
+
+  it('opens @Paper mention popover and inserts selected paper', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(screen.getByRole('button', { name: '@ Paper' }));
+    expect(screen.getByRole('listbox', { name: 'Paper mentions' })).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole('option', {
+        name: /Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks/i,
+      }),
+    );
+    expect(screen.queryByRole('listbox', { name: 'Paper mentions' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Ask Folio AI')).toHaveValue('@Lewis et al. (2020) ');
   });
 });

@@ -1,6 +1,7 @@
-import { Layers } from 'lucide-react';
+import { Bookmark, Layers } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Badge,
   Button,
   EmptyState,
   ROUTES,
@@ -40,6 +41,7 @@ export function CitationGroupsPage() {
                 fontSize: tokens.typeScale.h2.fontSize,
                 lineHeight: tokens.typeScale.h2.lineHeight,
                 fontWeight: tokens.fontWeight.bold,
+                letterSpacing: '-0.2px',
                 color: tokens.colors.text.primary,
               }}
             >
@@ -61,6 +63,7 @@ export function CitationGroupsPage() {
           <Button
             variant="secondary"
             size="sm"
+            icon={<Bookmark size={16} />}
             onClick={() => {
               void navigate(ROUTES.savedCitations);
             }}
@@ -90,10 +93,10 @@ export function CitationGroupsPage() {
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-              gap: tokens.spacing[4],
+              gap: tokens.spacing[3],
             }}
           >
-            {groups.map((group) => {
+            {groups.map((group, index) => {
               const members = citations.filter((c) => group.paperIds.includes(c.id));
               return (
                 <article
@@ -104,97 +107,108 @@ export function CitationGroupsPage() {
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: tokens.spacing[4],
-                    padding: tokens.spacing[5],
+                    gap: tokens.spacing[3],
+                    padding: '17px',
                     borderRadius: tokens.radius.panel,
                     backgroundColor: tokens.colors.surface.white,
                     border: `1px solid ${tokens.colors.border.default}`,
                     cursor: 'pointer',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
-                    <div
-                      style={{
-                        width: '36px',
-                        height: '36px',
-                        borderRadius: tokens.radius.control,
-                        backgroundColor: tokens.colors.surface.mint,
-                        color: tokens.colors.brand.primary,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <Layers size={18} />
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: tokens.spacing[2] }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                      <div
+                        style={{
+                          width: '36px',
+                          height: '36px',
+                          borderRadius: tokens.radius.control,
+                          backgroundColor: index < 2 ? tokens.colors.surface.mint : tokens.colors.surface.muted,
+                          color: index < 2 ? tokens.colors.brand.primary : tokens.colors.text.secondary,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Layers size={18} />
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column' }}>
+                        <h2
+                          style={{
+                            margin: 0,
+                            fontFamily: tokens.fontFamily,
+                            fontSize: tokens.typeScale.md.fontSize,
+                            lineHeight: tokens.typeScale.md.lineHeight,
+                            fontWeight: tokens.fontWeight.bold,
+                            color: tokens.colors.text.primary,
+                          }}
+                        >
+                          {group.name}
+                        </h2>
+                        <span
+                          style={{
+                            fontFamily: tokens.fontFamily,
+                            fontSize: tokens.typeScale.smRelaxed.fontSize,
+                            lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                            color: tokens.colors.text.secondary,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {members.length} {members.length === 1 ? 'paper' : 'papers'} · {group.updatedAt}
+                        </span>
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                      <h2
+                    <Badge variant="neutral">{members.length}</Badge>
+                  </div>
+
+                  <div
+                    style={{
+                      borderTop: `1px solid ${tokens.colors.border.default}`,
+                      paddingTop: '9px',
+                    }}
+                  >
+                    {members.length === 0 ? (
+                      <p
                         style={{
                           margin: 0,
                           fontFamily: tokens.fontFamily,
-                          fontSize: tokens.typeScale.md.fontSize,
-                          lineHeight: tokens.typeScale.md.lineHeight,
-                          fontWeight: tokens.fontWeight.bold,
-                          color: tokens.colors.text.primary,
+                          fontSize: tokens.typeScale.smRelaxed.fontSize,
+                          lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                          color: tokens.colors.text.muted,
                         }}
                       >
-                        {group.name}
-                      </h2>
-                      <span
+                        No papers assigned to this group.
+                      </p>
+                    ) : (
+                      <ul
                         style={{
-                          fontFamily: tokens.fontFamily,
-                          fontSize: tokens.typeScale.xs.fontSize,
-                          lineHeight: tokens.typeScale.xs.lineHeight,
-                          color: tokens.colors.text.secondary,
-                          fontVariantNumeric: 'tabular-nums',
+                          margin: 0,
+                          padding: 0,
+                          listStyle: 'none',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: tokens.spacing[1],
                         }}
                       >
-                        {members.length} {members.length === 1 ? 'paper' : 'papers'} · {group.updatedAt}
-                      </span>
-                    </div>
+                        {members.slice(0, 3).map((paper) => {
+                          const firstAuthor = paper.authors.split(',')[0] ?? paper.authors;
+                          return (
+                            <li
+                              key={paper.id}
+                              style={{
+                                fontFamily: tokens.fontFamily,
+                                fontSize: tokens.typeScale.smRelaxed.fontSize,
+                                lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                                color: tokens.colors.text.primary,
+                              }}
+                            >
+                              • {firstAuthor} et al. ({paper.year}) — {paper.shortVenue}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
                   </div>
-
-                  {members.length === 0 ? (
-                    <p
-                      style={{
-                        margin: 0,
-                        fontFamily: tokens.fontFamily,
-                        fontSize: tokens.typeScale.xs.fontSize,
-                        color: tokens.colors.text.muted,
-                      }}
-                    >
-                      No papers assigned to this group.
-                    </p>
-                  ) : (
-                    <ul
-                      style={{
-                        margin: 0,
-                        padding: 0,
-                        listStyle: 'none',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: tokens.spacing[2],
-                      }}
-                    >
-                      {members.slice(0, 3).map((paper) => {
-                        const firstAuthor = paper.authors.split(',')[0] ?? paper.authors;
-                        return (
-                          <li
-                            key={paper.id}
-                            style={{
-                              fontFamily: tokens.fontFamily,
-                              fontSize: tokens.typeScale.xs.fontSize,
-                              lineHeight: tokens.typeScale.xs.lineHeight,
-                              color: tokens.colors.text.secondary,
-                            }}
-                          >
-                            • {firstAuthor} et al. ({paper.year}) — {paper.shortVenue}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
                 </article>
               );
             })}

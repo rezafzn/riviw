@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent, type DragEvent, type SyntheticEvent } from 'react';
-import { Cloud, FileCode2, FileText, Plus, Upload } from 'lucide-react';
+import { Cloud, FileCode2, FileText, FolderOpen, Plus, RefreshCw, Upload } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
   Badge,
@@ -24,7 +24,7 @@ function isSupportedFile(fileName: string): boolean {
 
 export function OpenManuscriptPage() {
   const navigate = useNavigate();
-  const { folders, createDocument } = useFolioStore();
+  const { folders, settings, mendeleySyncStatus, createDocument, importMendeleyDrafts } = useFolioStore();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
@@ -32,7 +32,7 @@ export function OpenManuscriptPage() {
   const [isBlankOpen, setIsBlankOpen] = useState(false);
   const [blankTitle, setBlankTitle] = useState('');
 
-  const handleFileImport = (file: File | undefined) => {
+  const handleFileImport = async (file: File | undefined) => {
     if (!file) return;
     if (!isSupportedFile(file.name)) {
       setImportError(`Unsupported file "${file.name}". Drop a .docx, .typ, .tex, or .md file.`);
@@ -40,10 +40,31 @@ export function OpenManuscriptPage() {
     }
     setImportError(null);
     setIsImporting(true);
+    let typstSource: string | undefined;
+    let abstract: string | undefined;
+    let wordCount = 0;
+    if (!file.name.toLowerCase().endsWith('.docx') && typeof file.text === 'function') {
+      const content = await file.text();
+      if (content.trim()) {
+        typstSource = content;
+        const words = content.trim().split(/\s+/).filter(Boolean);
+        wordCount = words.length;
+        const firstLine = content
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find((line) => line.length > 0 && !line.startsWith('#') && !line.startsWith('='));
+        if (firstLine) {
+          abstract = firstLine;
+        }
+      }
+    }
     const created = createDocument({
       title: file.name,
       folder: folders[0]?.name ?? 'Clinical RAG',
       style: file.name.endsWith('.typ') ? 'IEEE' : 'APA 7th Edition',
+      ...(typstSource !== undefined ? { typstSource } : {}),
+      ...(abstract !== undefined ? { abstract } : {}),
+      wordCount,
     });
     setIsImporting(false);
     void navigate(editorPath(created.id));
@@ -52,11 +73,11 @@ export function OpenManuscriptPage() {
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    handleFileImport(e.dataTransfer.files[0]);
+    void handleFileImport(e.dataTransfer.files[0]);
   };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    handleFileImport(e.target.files?.[0]);
+    void handleFileImport(e.target.files?.[0]);
   };
 
   const handleTemplateLaunch = (title: string, style: CitationStyle) => {
@@ -66,6 +87,18 @@ export function OpenManuscriptPage() {
       style,
     });
     void navigate(editorPath(created.id));
+  };
+
+  const handleMendeleyImport = async () => {
+    setImportError(null);
+    setIsImporting(true);
+    const created = await importMendeleyDrafts();
+    setIsImporting(false);
+    if (created) {
+      void navigate(editorPath(created.id));
+    } else {
+      setImportError('Connect Mendeley in Workspace settings before importing cloud drafts.');
+    }
   };
 
   const handleCreateBlank = (e: SyntheticEvent<HTMLFormElement>) => {
@@ -107,6 +140,7 @@ export function OpenManuscriptPage() {
                 fontSize: tokens.typeScale.h2.fontSize,
                 lineHeight: tokens.typeScale.h2.lineHeight,
                 fontWeight: tokens.fontWeight.bold,
+                letterSpacing: '-0.2px',
                 color: tokens.colors.text.primary,
               }}
             >
@@ -152,19 +186,19 @@ export function OpenManuscriptPage() {
             alignItems: 'center',
             justifyContent: 'center',
             textAlign: 'center',
-            gap: tokens.spacing[4],
-            padding: tokens.spacing[8],
-            borderRadius: tokens.radius.panel,
-            border: `2px dashed ${isDragging ? tokens.colors.brand.primary : tokens.colors.border.default}`,
+            gap: tokens.spacing[3],
+            padding: '33px',
+            borderRadius: tokens.radius.prompt,
+            border: `1px dashed ${isDragging ? tokens.colors.brand.primary : tokens.colors.border.strong}`,
             backgroundColor: isDragging ? tokens.colors.surface.mint75 : tokens.colors.surface.subtle,
             transition: `background-color ${tokens.motion.fast}, border-color ${tokens.motion.fast}`,
           }}
         >
           <div
             style={{
-              width: '44px',
-              height: '44px',
-              borderRadius: tokens.radius.card,
+              width: '48px',
+              height: '48px',
+              borderRadius: tokens.radius.pill,
               backgroundColor: tokens.colors.surface.mint,
               color: tokens.colors.brand.primary,
               display: 'flex',
@@ -172,7 +206,7 @@ export function OpenManuscriptPage() {
               justifyContent: 'center',
             }}
           >
-            <Upload size={20} />
+            <Upload size={24} />
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
@@ -180,8 +214,8 @@ export function OpenManuscriptPage() {
               style={{
                 margin: 0,
                 fontFamily: tokens.fontFamily,
-                fontSize: tokens.typeScale.lg.fontSize,
-                lineHeight: tokens.typeScale.lg.lineHeight,
+                fontSize: tokens.typeScale.md.fontSize,
+                lineHeight: tokens.typeScale.md.lineHeight,
                 fontWeight: tokens.fontWeight.bold,
                 color: tokens.colors.text.primary,
               }}
@@ -192,8 +226,8 @@ export function OpenManuscriptPage() {
               style={{
                 margin: 0,
                 fontFamily: tokens.fontFamily,
-                fontSize: tokens.typeScale.sm.fontSize,
-                lineHeight: tokens.typeScale.sm.lineHeight,
+                fontSize: tokens.typeScale.smRelaxed.fontSize,
+                lineHeight: tokens.typeScale.smRelaxed.lineHeight,
                 color: tokens.colors.text.secondary,
               }}
             >
@@ -210,10 +244,11 @@ export function OpenManuscriptPage() {
             style={{ display: 'none' }}
           />
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
             <Button
               variant="primary"
               size="sm"
+              icon={<FolderOpen size={16} />}
               onClick={() => {
                 fileInputRef.current?.click();
               }}
@@ -223,6 +258,7 @@ export function OpenManuscriptPage() {
             <Button
               variant="secondary"
               size="sm"
+              icon={<RefreshCw size={16} />}
               onClick={() => {
                 handleTemplateLaunch('Mendeley Imported Draft.docx', 'APA 7th Edition');
               }}
@@ -257,9 +293,10 @@ export function OpenManuscriptPage() {
             style={{
               margin: 0,
               fontFamily: tokens.fontFamily,
-              fontSize: tokens.typeScale.md.fontSize,
-              lineHeight: tokens.typeScale.md.lineHeight,
+              fontSize: tokens.typeScale.xl.fontSize,
+              lineHeight: tokens.typeScale.xl.lineHeight,
               fontWeight: tokens.fontWeight.bold,
+              letterSpacing: '-0.1px',
               color: tokens.colors.text.primary,
             }}
           >
@@ -270,7 +307,7 @@ export function OpenManuscriptPage() {
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-              gap: tokens.spacing[4],
+              gap: tokens.spacing[3],
             }}
           >
             <button
@@ -282,8 +319,8 @@ export function OpenManuscriptPage() {
                 textAlign: 'left',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: tokens.spacing[3],
-                padding: tokens.spacing[5],
+                gap: tokens.spacing[2],
+                padding: '17px',
                 borderRadius: tokens.radius.panel,
                 backgroundColor: tokens.colors.surface.white,
                 border: `1px solid ${tokens.colors.border.default}`,
@@ -291,15 +328,28 @@ export function OpenManuscriptPage() {
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                <FileCode2 size={20} style={{ color: tokens.colors.brand.primary }} />
+                <div
+                  style={{
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: tokens.radius.control,
+                    backgroundColor: tokens.colors.surface.mint,
+                    color: tokens.colors.brand.primary,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <FileCode2 size={18} />
+                </div>
                 <Badge variant="neutral">Typst</Badge>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
                 <strong
                   style={{
                     fontFamily: tokens.fontFamily,
-                    fontSize: tokens.typeScale.base.fontSize,
-                    lineHeight: tokens.typeScale.base.lineHeight,
+                    fontSize: tokens.typeScale.md.fontSize,
+                    lineHeight: tokens.typeScale.md.lineHeight,
                     color: tokens.colors.text.primary,
                   }}
                 >
@@ -308,8 +358,8 @@ export function OpenManuscriptPage() {
                 <span
                   style={{
                     fontFamily: tokens.fontFamily,
-                    fontSize: tokens.typeScale.xs.fontSize,
-                    lineHeight: tokens.typeScale.xs.lineHeight,
+                    fontSize: tokens.typeScale.smRelaxed.fontSize,
+                    lineHeight: tokens.typeScale.smRelaxed.lineHeight,
                     color: tokens.colors.text.secondary,
                   }}
                 >
@@ -327,8 +377,8 @@ export function OpenManuscriptPage() {
                 textAlign: 'left',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: tokens.spacing[3],
-                padding: tokens.spacing[5],
+                gap: tokens.spacing[2],
+                padding: '17px',
                 borderRadius: tokens.radius.panel,
                 backgroundColor: tokens.colors.surface.white,
                 border: `1px solid ${tokens.colors.border.default}`,
@@ -336,15 +386,28 @@ export function OpenManuscriptPage() {
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                <FileText size={20} style={{ color: tokens.colors.brand.primary }} />
+                <div
+                  style={{
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: tokens.radius.control,
+                    backgroundColor: tokens.colors.surface.mint,
+                    color: tokens.colors.brand.primary,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <FileText size={18} />
+                </div>
                 <Badge variant="neutral">APA 7th</Badge>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
                 <strong
                   style={{
                     fontFamily: tokens.fontFamily,
-                    fontSize: tokens.typeScale.base.fontSize,
-                    lineHeight: tokens.typeScale.base.lineHeight,
+                    fontSize: tokens.typeScale.md.fontSize,
+                    lineHeight: tokens.typeScale.md.lineHeight,
                     color: tokens.colors.text.primary,
                   }}
                 >
@@ -353,8 +416,8 @@ export function OpenManuscriptPage() {
                 <span
                   style={{
                     fontFamily: tokens.fontFamily,
-                    fontSize: tokens.typeScale.xs.fontSize,
-                    lineHeight: tokens.typeScale.xs.lineHeight,
+                    fontSize: tokens.typeScale.smRelaxed.fontSize,
+                    lineHeight: tokens.typeScale.smRelaxed.lineHeight,
                     color: tokens.colors.text.secondary,
                   }}
                 >
@@ -365,15 +428,16 @@ export function OpenManuscriptPage() {
 
             <button
               type="button"
+              disabled={mendeleySyncStatus === 'syncing'}
               onClick={() => {
-                handleTemplateLaunch('Mendeley Cloud Draft.docx', 'APA 7th Edition');
+                void handleMendeleyImport();
               }}
               style={{
                 textAlign: 'left',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: tokens.spacing[3],
-                padding: tokens.spacing[5],
+                gap: tokens.spacing[2],
+                padding: '17px',
                 borderRadius: tokens.radius.panel,
                 backgroundColor: tokens.colors.surface.white,
                 border: `1px solid ${tokens.colors.border.default}`,
@@ -381,15 +445,34 @@ export function OpenManuscriptPage() {
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                <Cloud size={20} style={{ color: tokens.colors.brand.primary }} />
-                <Badge variant="mint">Connected</Badge>
+                <div
+                  style={{
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: tokens.radius.control,
+                    backgroundColor: tokens.colors.surface.muted,
+                    color: tokens.colors.text.secondary,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Cloud size={18} />
+                </div>
+                <Badge variant={settings.mendeleyConnected ? 'mint' : 'neutral'}>
+                  {mendeleySyncStatus === 'syncing'
+                    ? 'Syncing...'
+                    : settings.mendeleyConnected
+                      ? 'Connected'
+                      : 'Disconnected'}
+                </Badge>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
                 <strong
                   style={{
                     fontFamily: tokens.fontFamily,
-                    fontSize: tokens.typeScale.base.fontSize,
-                    lineHeight: tokens.typeScale.base.lineHeight,
+                    fontSize: tokens.typeScale.md.fontSize,
+                    lineHeight: tokens.typeScale.md.lineHeight,
                     color: tokens.colors.text.primary,
                   }}
                 >
@@ -398,8 +481,8 @@ export function OpenManuscriptPage() {
                 <span
                   style={{
                     fontFamily: tokens.fontFamily,
-                    fontSize: tokens.typeScale.xs.fontSize,
-                    lineHeight: tokens.typeScale.xs.lineHeight,
+                    fontSize: tokens.typeScale.smRelaxed.fontSize,
+                    lineHeight: tokens.typeScale.smRelaxed.lineHeight,
                     color: tokens.colors.text.secondary,
                   }}
                 >

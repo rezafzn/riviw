@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from 'react';
 import {
   Bookmark,
   FileText,
@@ -9,14 +10,16 @@ import {
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { ROUTES } from '../shell';
-import { useFolioStore } from '../store';
+import { useFolioStore, type CitationStyle } from '../store';
 import { tokens } from '../tokens';
+import { Button } from './Button';
+import { Modal } from './Modal';
 
 interface NavItemProps {
   to: string;
   label: string;
   count?: number;
-  icon: React.ReactNode;
+  icon: ReactNode;
 }
 
 function SidebarNavItem({ to, label, count, icon }: NavItemProps) {
@@ -36,34 +39,51 @@ function SidebarNavItem({ to, label, count, icon }: NavItemProps) {
         fontFamily: tokens.fontFamily,
         fontSize: tokens.typeScale.sm.fontSize,
         lineHeight: tokens.typeScale.sm.lineHeight,
-        fontWeight: isActive ? tokens.fontWeight.bold : tokens.fontWeight.regular,
+        fontWeight: tokens.fontWeight.regular,
         backgroundColor: isActive ? tokens.colors.surface.mint : tokens.colors.border.transparent,
         color: isActive ? tokens.colors.brand.inkOnMint : tokens.colors.text.secondary,
         transition: `background-color ${tokens.motion.fast}, color ${tokens.motion.fast}`,
       })}
     >
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[2] }}>
-        {icon}
-        <span>{label}</span>
-      </span>
-      {count !== undefined && (
-        <span
-          style={{
-            fontSize: tokens.typeScale.xs.fontSize,
-            lineHeight: tokens.typeScale.xs.lineHeight,
-            color: tokens.colors.text.muted,
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {count}
-        </span>
+      {({ isActive }) => (
+        <>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+            {icon}
+            <span>{label}</span>
+          </span>
+          {count !== undefined && (
+            <span
+              style={{
+                fontSize: tokens.typeScale.xs.fontSize,
+                lineHeight: tokens.typeScale.xs.lineHeight,
+                color: isActive ? tokens.colors.brand.inkOnMint : tokens.colors.text.secondary,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {count}
+            </span>
+          )}
+        </>
       )}
     </NavLink>
   );
 }
 
 export function WorkspaceSidebar() {
-  const { files, folders, citations, groups } = useFolioStore();
+  const {
+    files,
+    folders,
+    citations,
+    groups,
+    settings,
+    mendeleySyncStatus,
+    mendeleyError,
+    updateSettings,
+    connectMendeley,
+    disconnectMendeley,
+    resetWorkspace,
+  } = useFolioStore();
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   return (
     <aside
@@ -86,8 +106,9 @@ export function WorkspaceSidebar() {
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: tokens.spacing[3],
+            gap: tokens.spacing[2],
             paddingLeft: tokens.spacing[2],
+            paddingRight: tokens.spacing[2],
           }}
         >
           <div
@@ -120,8 +141,8 @@ export function WorkspaceSidebar() {
             <span
               style={{
                 fontFamily: tokens.fontFamily,
-                fontSize: tokens.typeScale.xs.fontSize,
-                lineHeight: tokens.typeScale.xs.lineHeight,
+                fontSize: tokens.typeScale.smRelaxed.fontSize,
+                lineHeight: tokens.typeScale.smRelaxed.lineHeight,
                 color: tokens.colors.text.secondary,
               }}
             >
@@ -150,7 +171,7 @@ export function WorkspaceSidebar() {
             style={{
               height: '1px',
               backgroundColor: tokens.colors.border.default,
-              margin: `${tokens.spacing[2]} 0`,
+              margin: `${tokens.spacing[1]} 0`,
             }}
           />
 
@@ -169,29 +190,148 @@ export function WorkspaceSidebar() {
         </nav>
       </div>
 
-      <button
-        type="button"
-        disabled
-        title="Settings will be added after core features"
+      <div
         style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: tokens.spacing[2],
-          height: '36px',
-          paddingLeft: tokens.spacing[2],
-          paddingRight: tokens.spacing[2],
-          borderRadius: tokens.radius.control,
-          border: 'none',
-          backgroundColor: tokens.colors.border.transparent,
-          color: tokens.colors.text.muted,
-          fontFamily: tokens.fontFamily,
-          fontSize: tokens.typeScale.sm.fontSize,
-          cursor: 'not-allowed',
+          borderTop: `1px solid ${tokens.colors.border.default}`,
+          paddingTop: '13px',
         }}
       >
-        <Settings size={18} />
-        <span>Settings</span>
-      </button>
+        <button
+          type="button"
+          onClick={() => {
+            setIsSettingsOpen(true);
+          }}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: tokens.spacing[2],
+            width: '100%',
+            height: '36px',
+            paddingLeft: tokens.spacing[2],
+            paddingRight: tokens.spacing[2],
+            borderRadius: tokens.radius.control,
+            border: 'none',
+            backgroundColor: tokens.colors.border.transparent,
+            color: tokens.colors.text.secondary,
+            fontFamily: tokens.fontFamily,
+            fontSize: tokens.typeScale.sm.fontSize,
+            lineHeight: tokens.typeScale.sm.lineHeight,
+            cursor: 'pointer',
+          }}
+        >
+          <Settings size={18} />
+          <span>Settings</span>
+        </button>
+      </div>
+
+      <Modal
+        open={isSettingsOpen}
+        title="Workspace settings"
+        onClose={() => {
+          setIsSettingsOpen(false);
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <label
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: tokens.spacing[1],
+              fontFamily: tokens.fontFamily,
+              fontSize: tokens.typeScale.xs.fontSize,
+              fontWeight: tokens.fontWeight.bold,
+              color: tokens.colors.text.primary,
+            }}
+          >
+            Default citation style
+            <select
+              aria-label="Default citation style"
+              value={settings.defaultStyle}
+              onChange={(e) => {
+                updateSettings({ defaultStyle: e.target.value as CitationStyle });
+              }}
+              style={{
+                height: '36px',
+                padding: `0 ${tokens.spacing[3]}`,
+                borderRadius: tokens.radius.control,
+                border: `1px solid ${tokens.colors.border.default}`,
+                backgroundColor: tokens.colors.surface.white,
+                fontFamily: tokens.fontFamily,
+                fontSize: tokens.typeScale.sm.fontSize,
+              }}
+            >
+              <option value="APA 7th Edition">APA 7th Edition</option>
+              <option value="IEEE">IEEE</option>
+              <option value="Chicago">Chicago</option>
+              <option value="MLA 9th">MLA 9th</option>
+            </select>
+          </label>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontFamily: tokens.fontFamily,
+                fontSize: tokens.typeScale.sm.fontSize,
+                color: tokens.colors.text.primary,
+              }}
+            >
+              <span>Mendeley cloud sync</span>
+              <input
+                type="checkbox"
+                aria-label="Mendeley cloud sync"
+                checked={settings.mendeleyConnected}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    updateSettings({ mendeleyConnected: true });
+                  } else {
+                    disconnectMendeley();
+                  }
+                }}
+              />
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing[2] }}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  void connectMendeley();
+                }}
+              >
+                Connect Mendeley OAuth
+              </Button>
+              {mendeleySyncStatus === 'error' && mendeleyError && (
+                <span style={{ fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.risk }}>
+                  {mendeleyError}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                resetWorkspace();
+              }}
+            >
+              Reset demo data
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setIsSettingsOpen(false);
+              }}
+            >
+              Done
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </aside>
   );
 }

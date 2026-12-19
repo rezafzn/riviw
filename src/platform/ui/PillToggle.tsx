@@ -1,8 +1,10 @@
+import type { ReactNode } from 'react';
 import { tokens } from '../tokens';
 
 export interface PillToggleOption<T extends string> {
   value: T;
   label: string;
+  icon?: ReactNode;
 }
 
 export interface PillToggleProps<T extends string> {
@@ -25,10 +27,12 @@ export function PillToggle<T extends string>({
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        padding: '2px',
-        borderRadius: tokens.radius.control,
+        height: '32px',
+        padding: '3px',
+        borderRadius: tokens.radius.card,
         backgroundColor: tokens.colors.surface.muted,
         border: `1px solid ${tokens.colors.border.default}`,
+        boxSizing: 'border-box',
       }}
     >
       {options.map((opt) => {
@@ -42,23 +46,27 @@ export function PillToggle<T extends string>({
               onChange(opt.value);
             }}
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: tokens.spacing[1],
               height: '26px',
-              paddingLeft: tokens.spacing[3],
-              paddingRight: tokens.spacing[3],
+              paddingLeft: tokens.spacing[2],
+              paddingRight: tokens.spacing[2],
               borderRadius: tokens.radius.control,
               border: 'none',
               fontFamily: tokens.fontFamily,
               fontSize: tokens.typeScale.xs.fontSize,
               lineHeight: tokens.typeScale.xs.lineHeight,
               fontWeight: tokens.fontWeight.bold,
+              letterSpacing: '0.2px',
               backgroundColor: active ? tokens.colors.surface.white : tokens.colors.border.transparent,
-              color: active ? tokens.colors.text.primary : tokens.colors.text.secondary,
-              boxShadow: active ? tokens.shadow.control : 'none',
+              color: active ? tokens.colors.brand.primary : tokens.colors.text.secondary,
               cursor: 'pointer',
               transition: `background-color ${tokens.motion.fast}, color ${tokens.motion.fast}`,
             }}
           >
-            {opt.label}
+            {opt.icon}
+            <span>{opt.label}</span>
           </button>
         );
       })}

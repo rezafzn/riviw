@@ -1,6 +1,15 @@
 # AGENTS.md
 
-CI Level: `lite`
+CI Level: `lite` (Workflow Mode: `relaxed-main`)
+
+## Current Workflow Mode (`relaxed-main`)
+- Work directly on `main` while the codebase is small; dedicated `<agent>/<feature-folder>` branches are not required right now.
+- **Only commit and push when the user explicitly approves.**
+- **Keep all CI verification gates:** every change must pass `npm run typecheck && npm run lint && npm test && npm run build` before requesting commit approval.
+- **Returning to the full `lite` multi-agent workflow:** When the codebase grows, restore strict `lite` enforcement by:
+  1. Re-enabling the `main`/`master` block in `.githooks/pre-commit` and turning on GitHub branch protection on `main`.
+  2. Re-activating the Multi-Agent & Thread Rules (1–11) below (`<agent>/<feature-folder>` branches, worktree isolation, one PR per feature).
+  3. Changing the `Protected default branch` row in the Rules Map back to `Mechanical`.
 
 ## Working Rules
 - **CodeGraph first:** Check `.codegraph/` at the repository root. If missing, run `codegraph init`. Before using grep, find, or file reads to understand or locate code, query CodeGraph (`codegraph_explore` MCP tool or `codegraph explore "<symbols or question>"`). If `codegraph` is not installed, ask the user to install it.
@@ -12,7 +21,7 @@ CI Level: `lite`
 - `src/platform/**` may never import from `src/features/**`.
 - `src/features/<A>/**` may never import from `src/features/<B>/**`. Cross-feature navigation uses `src/platform/shell` routes and `src/platform/store` contracts.
 
-## Multi-Agent & Thread Rules
+## Multi-Agent & Thread Rules (Active when returning to full `lite` workflow)
 1. One sub-agent or thread owns exactly one branch, and a branch has exactly one owner.
 2. Never commit to a branch you do not own, and never to the default branch (`main`).
 3. Create a branch only when work is assigned, never for exploration, audits, or read-only tasks.
@@ -34,7 +43,7 @@ CI Level: `lite`
 | Strict type and compiler settings | Mechanical (`tsc`) | `tsconfig.json` | `npm run typecheck` |
 | Unit and integration tests | Mechanical (`vitest`) | `vite.config.ts` | `npm test` |
 | Production build check | Mechanical (`vite`) | `vite.config.ts` | `npm run build` |
-| Protected default branch (`main`) | Mechanical (`pre-commit` hook + GitHub branch protection) | `.githooks/pre-commit` | `git commit` on `main` |
+| Protected default branch (`main`) | Disabled (`relaxed-main`; restore `.githooks/pre-commit` + GitHub branch protection for full `lite`) | `.githooks/pre-commit` | `git commit` on `main` |
 | Secrets never in repository | Mechanical (`.gitignore` + hosting secrets) | `.gitignore` | `git status` |
 | CodeGraph index | Tooling (`.codegraph/`) | `.codegraph/` | `codegraph explore "<query>"` |
 | Portability across agents | Structural (`AGENTS.md` + thin pointers) | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` | N/A |

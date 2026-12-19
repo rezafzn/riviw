@@ -3,45 +3,46 @@ import { tokens } from '../tokens';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'mint';
 export type ButtonSize = 'sm' | 'md';
+export type ButtonShape = 'card' | 'control' | 'pill';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  shape?: ButtonShape;
   icon?: ReactNode;
+  iconPosition?: 'left' | 'right';
   children: ReactNode;
 }
 
-const variantStyles: Record<ButtonVariant, { background: string; color: string; border: string; boxShadow: string }> = {
+const variantStyles: Record<ButtonVariant, { background: string; color: string; border: string }> = {
   primary: {
     background: tokens.colors.brand.primary,
     color: tokens.colors.text.inverse,
     border: `1px solid ${tokens.colors.brand.primary}`,
-    boxShadow: tokens.shadow.control,
   },
   secondary: {
     background: tokens.colors.surface.white,
     color: tokens.colors.text.primary,
     border: `1px solid ${tokens.colors.border.default}`,
-    boxShadow: tokens.shadow.control,
   },
   ghost: {
     background: tokens.colors.border.transparent,
     color: tokens.colors.text.secondary,
     border: `1px solid ${tokens.colors.border.transparent}`,
-    boxShadow: 'none',
   },
   mint: {
-    background: tokens.colors.surface.mint,
+    background: tokens.colors.surface.mint75,
     color: tokens.colors.brand.inkOnMint,
     border: `1px solid ${tokens.colors.border.transparent}`,
-    boxShadow: 'none',
   },
 };
 
 export function Button({
   variant = 'secondary',
   size = 'md',
+  shape = 'card',
   icon,
+  iconPosition = 'left',
   children,
   style,
   type = 'button',
@@ -50,6 +51,12 @@ export function Button({
   const v = variantStyles[variant];
   const height = size === 'sm' ? '32px' : '36px';
   const paddingX = size === 'sm' ? tokens.spacing[3] : tokens.spacing[4];
+  const borderRadius =
+    shape === 'pill'
+      ? tokens.radius.pill
+      : shape === 'control'
+        ? tokens.radius.control
+        : tokens.radius.card;
 
   return (
     <button
@@ -58,19 +65,18 @@ export function Button({
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: tokens.spacing[2],
+        gap: tokens.spacing[1],
         height,
         paddingLeft: paddingX,
         paddingRight: paddingX,
-        borderRadius: tokens.radius.control,
+        borderRadius,
         fontFamily: tokens.fontFamily,
         fontSize: tokens.typeScale.sm.fontSize,
         lineHeight: tokens.typeScale.sm.lineHeight,
-        fontWeight: tokens.fontWeight.bold,
+        fontWeight: tokens.fontWeight.regular,
         backgroundColor: v.background,
         color: v.color,
         border: v.border,
-        boxShadow: v.boxShadow,
         cursor: rest.disabled ? 'not-allowed' : 'pointer',
         opacity: rest.disabled ? 0.6 : 1,
         transition: `background-color ${tokens.motion.fast}, border-color ${tokens.motion.fast}, opacity ${tokens.motion.fast}`,
@@ -79,8 +85,9 @@ export function Button({
       }}
       {...rest}
     >
-      {icon}
+      {iconPosition === 'left' && icon}
       <span>{children}</span>
+      {iconPosition === 'right' && icon}
     </button>
   );
 }

@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { FolioStoreProvider, ROUTES } from '../../platform';
+import { vi } from 'vitest';
+import { FolioStoreProvider, ROUTES, setStoredMendeleyToken } from '../../platform';
 import { CitationTablePage } from './index';
 
 function renderTable() {
@@ -31,8 +32,18 @@ describe('CitationTablePage', () => {
     await user.click(screen.getByRole('button', { name: 'Name' }));
     expect(screen.getAllByText('NEURIPS').length).toBeGreaterThan(0);
 
+    setStoredMendeleyToken('test-mendeley-token');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ citations: [], syncedAt: '2026-12-17T00:00:00Z' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
     await user.click(screen.getByRole('button', { name: 'Sync Mendeley' }));
-    expect(screen.getByRole('button', { name: 'Synced Mendeley' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Synced Mendeley' })).toBeInTheDocument();
+    fetchSpy.mockRestore();
+    setStoredMendeleyToken(null);
 
     await user.type(screen.getByLabelText('Search sources'), 'zzzzzz');
     expect(screen.getByText('No matching sources')).toBeInTheDocument();

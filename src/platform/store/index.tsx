@@ -1,4 +1,11 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  exchangeMendeleyCode,
+  fetchMendeleyDocuments,
+  getMendeleyAuthUrl,
+  getStoredMendeleyToken,
+  setStoredMendeleyToken,
+} from '../integrations/mendeley';
 
 export type CitationStyle = 'APA 7th Edition' | 'IEEE' | 'Chicago' | 'MLA 9th';
 
@@ -63,6 +70,33 @@ export interface CitationGroup {
   paperIds: string[];
 }
 
+export interface FolioSettings {
+  defaultStyle: CitationStyle;
+  mendeleyConnected: boolean;
+}
+
+interface PersistedFolioState {
+  files: ManuscriptFile[];
+  folders: ProjectFolder[];
+  citations: SavedCitation[];
+  citationLists: string[];
+  activeDocId: string;
+  settings: FolioSettings;
+}
+
+const STORAGE_KEY = 'folio:v1:state';
+
+interface CreateDocumentInput {
+  title: string;
+  folder: string;
+  style: CitationStyle;
+  typstSource?: string;
+  abstract?: string;
+  wordCount?: number;
+}
+
+export type MendeleySyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
+
 interface FolioStoreValue {
   files: ManuscriptFile[];
   folders: ProjectFolder[];
@@ -70,12 +104,22 @@ interface FolioStoreValue {
   citationLists: string[];
   groups: CitationGroup[];
   activeDocId: string;
+  settings: FolioSettings;
+  mendeleySyncStatus: MendeleySyncStatus;
+  mendeleyError: string | null;
+  mendeleyLastSyncedAt: string | null;
   setActiveDocId: (id: string) => void;
-  createDocument: (input: { title: string; folder: string; style: CitationStyle }) => ManuscriptFile;
+  createDocument: (input: CreateDocumentInput) => ManuscriptFile;
   createFolder: (input: { name: string; description: string }) => ProjectFolder;
   createCitationList: (name: string) => void;
   assignCitationList: (citationId: string, listName: string) => void;
   updateDocumentContent: (docId: string, patch: Partial<Pick<ManuscriptFile, 'title' | 'style' | 'typstSource' | 'abstract'>>) => void;
+  updateSettings: (patch: Partial<FolioSettings>) => void;
+  connectMendeley: () => Promise<void>;
+  disconnectMendeley: () => void;
+  syncMendeleyLibrary: () => Promise<boolean>;
+  importMendeleyDrafts: () => Promise<ManuscriptFile | null>;
+  resetWorkspace: () => void;
 }
 
 const initialFiles: ManuscriptFile[] = [
@@ -347,16 +391,68 @@ const initialCitations: SavedCitation[] = [
 
 const initialCitationLists = ['Clinical RAG Core', 'Triage Benchmarks', 'To Read Later'];
 
+const initialSettings: FolioSettings = {
+  defaultStyle: 'APA 7th Edition',
+  mendeleyConnected: true,
+};
+
+function loadInitialState(): PersistedFolioState {
+  const fallback: PersistedFolioState = {
+    files: initialFiles,
+    folders: initialFolders,
+    citations: initialCitations,
+    citationLists: initialCitationLists,
+    activeDocId: initialFiles[0]?.id ?? 'clinical-triage-rag',
+    settings: initialSettings,
+  };
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<PersistedFolioState>;
+    return {
+      files: Array.isArray(parsed.files) && parsed.files.length > 0 ? parsed.files : fallback.files,
+      folders: Array.isArray(parsed.folders) ? parsed.folders : fallback.folders,
+      citations: Array.isArray(parsed.citations) ? parsed.citations : fallback.citations,
+      citationLists: Array.isArray(parsed.citationLists) ? parsed.citationLists : fallback.citationLists,
+      activeDocId: typeof parsed.activeDocId === 'string' ? parsed.activeDocId : fallback.activeDocId,
+      settings: parsed.settings ?? fallback.settings,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 const FolioStoreContext = createContext<FolioStoreValue | null>(null);
 
 export function FolioStoreProvider({ children }: { children: ReactNode }) {
-  const [files, setFiles] = useState<ManuscriptFile[]>(initialFiles);
-  const [folders, setFolders] = useState<ProjectFolder[]>(initialFolders);
-  const [citations, setCitations] = useState<SavedCitation[]>(initialCitations);
-  const [citationLists, setCitationLists] = useState<string[]>(initialCitationLists);
-  const [activeDocId, setActiveDocId] = useState<string>(initialFiles[0]?.id ?? 'clinical-triage-rag');
+  const [initial] = useState<PersistedFolioState>(loadInitialState);
+  const [files, setFiles] = useState<ManuscriptFile[]>(initial.files);
+  const [folders, setFolders] = useState<ProjectFolder[]>(initial.folders);
+  const [citations, setCitations] = useState<SavedCitation[]>(initial.citations);
+  const [citationLists, setCitationLists] = useState<string[]>(initial.citationLists);
+  const [activeDocId, setActiveDocId] = useState<string>(initial.activeDocId);
+  const [settings, setSettings] = useState<FolioSettings>(initial.settings);
+  const [mendeleySyncStatus, setMendeleySyncStatus] = useState<MendeleySyncStatus>('idle');
+  const [mendeleyError, setMendeleyError] = useState<string | null>(null);
+  const [mendeleyLastSyncedAt, setMendeleyLastSyncedAt] = useState<string | null>(null);
 
-  const createDocument = (input: { title: string; folder: string; style: CitationStyle }): ManuscriptFile => {
+  useEffect(() => {
+    try {
+      const payload: PersistedFolioState = {
+        files,
+        folders,
+        citations,
+        citationLists,
+        activeDocId,
+        settings,
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      return;
+    }
+  }, [files, folders, citations, citationLists, activeDocId, settings]);
+
+  const createDocument = (input: CreateDocumentInput): ManuscriptFile => {
     const cleanTitle = input.title.trim() || 'Untitled Manuscript.docx';
     const slug = cleanTitle
       .toLowerCase()
@@ -368,13 +464,13 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
       title: cleanTitle,
       folder: input.folder,
       style: input.style,
-      wordCount: 0,
+      wordCount: input.wordCount ?? 0,
       citationsCount: 0,
       updatedAt: 'Just now',
       authors: 'Dr. Elena Vance',
       affiliation: 'Department of Biomedical Informatics, Stanford University',
-      abstract: '',
-      typstSource: `= ${cleanTitle.replace(/\.(docx|typ|tex|md)$/i, '')}\n\n`,
+      abstract: input.abstract ?? '',
+      typstSource: input.typstSource ?? `= ${cleanTitle.replace(/\.(docx|typ|tex|md)$/i, '')}\n\n`,
     };
     setFiles((prev) => [newFile, ...prev]);
     setActiveDocId(id);
@@ -425,6 +521,103 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
     );
   };
 
+  const updateSettings = (patch: Partial<FolioSettings>): void => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+  };
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (!code || !window.location.pathname.includes('/oauth/mendeley/callback')) {
+      return;
+    }
+    void exchangeMendeleyCode(code)
+      .then((token) => {
+        setStoredMendeleyToken(token.accessToken);
+        setSettings((prev) => ({ ...prev, mendeleyConnected: true }));
+        setMendeleyError(null);
+        window.history.replaceState({}, document.title, '/');
+      })
+      .catch((err: unknown) => {
+        setMendeleySyncStatus('error');
+        setMendeleyError(err instanceof Error ? err.message : 'Mendeley OAuth callback failed.');
+      });
+  }, []);
+
+  const connectMendeley = async (): Promise<void> => {
+    setMendeleyError(null);
+    try {
+      const { url } = await getMendeleyAuthUrl();
+      window.location.assign(url);
+    } catch (err) {
+      setMendeleySyncStatus('error');
+      setMendeleyError(err instanceof Error ? err.message : 'Failed to start Mendeley OAuth.');
+    }
+  };
+
+  const disconnectMendeley = (): void => {
+    setStoredMendeleyToken(null);
+    setSettings((prev) => ({ ...prev, mendeleyConnected: false }));
+    setMendeleySyncStatus('idle');
+    setMendeleyError(null);
+  };
+
+  const syncMendeleyLibrary = async (): Promise<boolean> => {
+    const token = getStoredMendeleyToken();
+    if (!token) {
+      setMendeleySyncStatus('error');
+      setMendeleyError('Mendeley OAuth token not found. Connect your Mendeley account in Workspace settings.');
+      return false;
+    }
+    setMendeleySyncStatus('syncing');
+    setMendeleyError(null);
+    try {
+      const result = await fetchMendeleyDocuments(token);
+      if (result.citations.length > 0) {
+        setCitations((prev) => {
+          const existingIds = new Set(prev.map((c) => c.id));
+          const incoming = result.citations.filter((c) => !existingIds.has(c.id));
+          return [...incoming, ...prev];
+        });
+        setCitationLists((prev) => (prev.includes('Mendeley Synced') ? prev : [...prev, 'Mendeley Synced']));
+      }
+      setSettings((prev) => ({ ...prev, mendeleyConnected: true }));
+      setMendeleyLastSyncedAt(result.syncedAt);
+      setMendeleySyncStatus('synced');
+      return true;
+    } catch (err) {
+      setMendeleySyncStatus('error');
+      setMendeleyError(err instanceof Error ? err.message : 'Failed to sync Mendeley library.');
+      return false;
+    }
+  };
+
+  const importMendeleyDrafts = async (): Promise<ManuscriptFile | null> => {
+    const synced = await syncMendeleyLibrary();
+    if (!synced) {
+      return null;
+    }
+    return createDocument({
+      title: 'Mendeley Cloud Draft.docx',
+      folder: folders[0]?.name ?? 'Clinical RAG',
+      style: settings.defaultStyle,
+    });
+  };
+
+  const resetWorkspace = (): void => {
+    setFiles(initialFiles);
+    setFolders(initialFolders);
+    setCitations(initialCitations);
+    setCitationLists(initialCitationLists);
+    setActiveDocId(initialFiles[0]?.id ?? 'clinical-triage-rag');
+    setSettings(initialSettings);
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      return;
+    }
+  };
+
   const groups: CitationGroup[] = citationLists.map((name) => ({
     id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     name,
@@ -441,12 +634,22 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
         citationLists,
         groups,
         activeDocId,
+        settings,
+        mendeleySyncStatus,
+        mendeleyError,
+        mendeleyLastSyncedAt,
         setActiveDocId,
         createDocument,
         createFolder,
         createCitationList,
         assignCitationList,
         updateDocumentContent,
+        updateSettings,
+        connectMendeley,
+        disconnectMendeley,
+        syncMendeleyLibrary,
+        importMendeleyDrafts,
+        resetWorkspace,
       }}
     >
       {children}

@@ -41,7 +41,7 @@ export function SavedCitationsPage() {
           margin: '0 auto',
           display: 'flex',
           flexDirection: 'column',
-          gap: tokens.spacing[5],
+          gap: tokens.spacing[6],
         }}
       >
         <header
@@ -60,6 +60,7 @@ export function SavedCitationsPage() {
                 fontSize: tokens.typeScale.h2.fontSize,
                 lineHeight: tokens.typeScale.h2.lineHeight,
                 fontWeight: tokens.fontWeight.bold,
+                letterSpacing: '-0.2px',
                 color: tokens.colors.text.primary,
               }}
             >
@@ -90,9 +91,14 @@ export function SavedCitationsPage() {
                 setNewListName(e.target.value);
                 if (listError) setListError(null);
               }}
-              style={{ width: '180px', height: '32px' }}
+              style={{
+                width: '176px',
+                height: '32px',
+                borderRadius: tokens.radius.card,
+                fontSize: tokens.typeScale.sm.fontSize,
+              }}
             />
-            <Button type="submit" variant="primary" size="sm" icon={<Plus size={16} />}>
+            <Button type="submit" variant="secondary" size="sm" icon={<Plus size={16} />}>
               New list
             </Button>
           </form>
@@ -103,7 +109,7 @@ export function SavedCitationsPage() {
         <div
           role="tablist"
           aria-label="Citation lists"
-          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacing[2] }}
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacing[1] }}
         >
           <button
             type="button"
@@ -113,15 +119,16 @@ export function SavedCitationsPage() {
               setSelectedList('ALL');
             }}
             style={{
-              height: '30px',
+              height: '32px',
               padding: `0 ${tokens.spacing[3]}`,
-              borderRadius: tokens.radius.pill,
-              border: `1px solid ${selectedList === 'ALL' ? tokens.colors.brand.primary : tokens.colors.border.default}`,
-              backgroundColor: selectedList === 'ALL' ? tokens.colors.brand.primary : tokens.colors.surface.white,
-              color: selectedList === 'ALL' ? tokens.colors.text.inverse : tokens.colors.text.secondary,
+              borderRadius: tokens.radius.control,
+              border: `1px solid ${selectedList === 'ALL' ? tokens.colors.border.transparent : tokens.colors.border.default}`,
+              backgroundColor: selectedList === 'ALL' ? tokens.colors.surface.mint : tokens.colors.surface.white,
+              color: selectedList === 'ALL' ? tokens.colors.brand.inkOnMint : tokens.colors.text.secondary,
               fontFamily: tokens.fontFamily,
-              fontSize: tokens.typeScale.xs.fontSize,
-              fontWeight: tokens.fontWeight.bold,
+              fontSize: tokens.typeScale.sm.fontSize,
+              lineHeight: tokens.typeScale.sm.lineHeight,
+              fontWeight: tokens.fontWeight.regular,
               cursor: 'pointer',
               fontVariantNumeric: 'tabular-nums',
             }}
@@ -141,15 +148,16 @@ export function SavedCitationsPage() {
                   setSelectedList(listName);
                 }}
                 style={{
-                  height: '30px',
+                  height: '32px',
                   padding: `0 ${tokens.spacing[3]}`,
-                  borderRadius: tokens.radius.pill,
-                  border: `1px solid ${active ? tokens.colors.brand.primary : tokens.colors.border.default}`,
-                  backgroundColor: active ? tokens.colors.brand.primary : tokens.colors.surface.white,
-                  color: active ? tokens.colors.text.inverse : tokens.colors.text.secondary,
+                  borderRadius: tokens.radius.control,
+                  border: `1px solid ${active ? tokens.colors.border.transparent : tokens.colors.border.default}`,
+                  backgroundColor: active ? tokens.colors.surface.mint : tokens.colors.surface.white,
+                  color: active ? tokens.colors.brand.inkOnMint : tokens.colors.text.secondary,
                   fontFamily: tokens.fontFamily,
-                  fontSize: tokens.typeScale.xs.fontSize,
-                  fontWeight: tokens.fontWeight.bold,
+                  fontSize: tokens.typeScale.sm.fontSize,
+                  lineHeight: tokens.typeScale.sm.lineHeight,
+                  fontWeight: tokens.fontWeight.regular,
                   cursor: 'pointer',
                 }}
               >
@@ -178,7 +186,7 @@ export function SavedCitationsPage() {
         ) : (
           <div
             style={{
-              borderRadius: tokens.radius.card,
+              borderRadius: tokens.radius.panel,
               border: `1px solid ${tokens.colors.border.default}`,
               backgroundColor: tokens.colors.surface.white,
               overflow: 'hidden',
@@ -202,47 +210,60 @@ export function SavedCitationsPage() {
                     textAlign: 'left',
                   }}
                 >
-                  <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.bold }}>
+                  <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>
                     Paper
                   </th>
-                  <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.bold }}>
+                  <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>
                     Venue
                   </th>
-                  <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.bold }}>
+                  <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>
                     Index
                   </th>
-                  <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.bold }}>
+                  <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>
                     Saved list
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {visibleCitations.map((citation) => (
+                {visibleCitations.map((citation, index) => (
                   <tr
                     key={citation.id}
                     style={{
-                      borderBottom: `1px solid ${tokens.colors.border.default}`,
+                      borderTop: index === 0 ? 'none' : `1px solid ${tokens.colors.border.default}`,
                     }}
                   >
-                    <td style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}` }}>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                        <span style={{ fontWeight: tokens.fontWeight.bold, color: tokens.colors.text.primary }}>
+                    <td style={{ padding: `${tokens.spacing[4]} ${tokens.spacing[4]}` }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
+                        <span
+                          style={{
+                            fontWeight: tokens.fontWeight.regular,
+                            fontSize: tokens.typeScale.sm.fontSize,
+                            lineHeight: tokens.typeScale.sm.lineHeight,
+                            color: tokens.colors.text.primary,
+                          }}
+                        >
                           {citation.title}
                         </span>
-                        <span style={{ fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.secondary }}>
+                        <span
+                          style={{
+                            fontSize: tokens.typeScale.smRelaxed.fontSize,
+                            lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                            color: tokens.colors.text.secondary,
+                          }}
+                        >
                           {citation.authors} · {citation.year}
                         </span>
                       </div>
                     </td>
-                    <td style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, color: tokens.colors.text.secondary }}>
+                    <td style={{ padding: `${tokens.spacing[4]} ${tokens.spacing[4]}`, color: tokens.colors.text.secondary }}>
                       {citation.shortVenue}
                     </td>
-                    <td style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}` }}>
+                    <td style={{ padding: `${tokens.spacing[4]} ${tokens.spacing[4]}` }}>
                       <Badge variant={citation.indexTier === 'Q1' ? 'mint' : 'neutral'}>
                         {citation.indexTier}
                       </Badge>
                     </td>
-                    <td style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}` }}>
+                    <td style={{ padding: `${tokens.spacing[4]} ${tokens.spacing[4]}` }}>
                       <select
                         aria-label={`Saved list for ${citation.title}`}
                         value={citation.listName}

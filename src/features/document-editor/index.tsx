@@ -1,18 +1,42 @@
-import { useState, type SyntheticEvent } from 'react';
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import {
-  AlignLeft,
+  AlertTriangle,
+  AlignJustify,
   ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Bold,
   BookOpen,
   Check,
-  Copy,
+  CheckCircle2,
+  ChevronDown,
+  Code2,
+  Columns2,
   Download,
+  FilePenLine,
+  FileText,
+  History,
+  Image,
   Italic,
+  Library,
+  Link2,
+  ListOrdered,
+  MessageSquarePlus,
   Plus,
-  Send,
+  Quote,
+  Redo2,
+  RefreshCw,
+  Ruler,
+  ScanSearch,
+  SeparatorHorizontal,
+  Sigma,
+  SlidersHorizontal,
   Sparkles,
+  SpellCheck,
   Table2,
   Underline,
+  Undo2,
+  X,
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -20,16 +44,140 @@ import {
   Button,
   EmptyState,
   ErrorState,
+  LoadingState,
   Modal,
   PillToggle,
   ROUTES,
+  SearchInput,
+  auditCitation,
   citationTablePath,
   tokens,
   useFolioStore,
 } from '../../platform';
+import { compileTypstToPdf, compileTypstToSvg } from './typstCompiler';
 
 type EditorMode = 'document' | 'typst';
 type RibbonTab = 'Home' | 'Insert' | 'Format' | 'Citations' | 'Review';
+type RightSidebarTab = 'citations' | 'assistant';
+type CiteSubTab = 'selected' | 'library';
+type CitationStyleKey = 'apa7' | 'mla9' | 'chicago17' | 'ieee';
+type CiteKey = 'lewis2020' | 'vaswani2017' | 'brown2020' | 'singhal2023';
+
+interface PaperInspectorEntry {
+  id: CiteKey;
+  title: string;
+  meta: string;
+  shortMeta: string;
+  doi: string;
+  location: string;
+  excerptPrefix: string;
+  excerptHighlight: string;
+  excerptSuffix: string;
+  match: string;
+  risk: boolean;
+  paraphraseConcise: string;
+  paraphraseSynthesis: string;
+}
+
+const INSPECTOR_PAPERS: Record<CiteKey, PaperInspectorEntry> = {
+  lewis2020: {
+    id: 'lewis2020',
+    title: 'Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks',
+    meta: 'Lewis et al. · NeurIPS 2020 · pp. 9459–9474',
+    shortMeta: 'Lewis et al. · 2020 · 1 citation',
+    doi: 'DOI: 10.5555/3495724.3496517',
+    location: 'Section 2.1, p. 2',
+    excerptPrefix: '"...',
+    excerptHighlight: 'RAG models combine a pre-trained parametric memory with a non-parametric memory',
+    excerptSuffix: ' that is a dense vector index of Wikipedia, accessed with a pre-trained neural retriever..."',
+    match: '72% match',
+    risk: true,
+    paraphraseConcise:
+      'Retrieval-augmented architectures pair an internal sequence-to-sequence memory with an external dense vector store, using a learned retriever to ground token generation.',
+    paraphraseSynthesis:
+      'Prior work by Lewis et al. demonstrates that conditioning sequence models on a dense non-parametric index reduces reliance on static parametric weights.',
+  },
+  vaswani2017: {
+    id: 'vaswani2017',
+    title: 'Attention Is All You Need',
+    meta: 'Vaswani et al. · NeurIPS 2017 · pp. 5998–6008',
+    shortMeta: 'Vaswani et al. · 2017 · 1 citation',
+    doi: 'DOI: 10.5555/3295222.3295349',
+    location: 'Section 3.2, p. 4',
+    excerptPrefix: '"...',
+    excerptHighlight: 'Self-attention relates different positions of a single sequence',
+    excerptSuffix: ' in order to compute a representation of the sequence without recurrence..."',
+    match: '18% match',
+    risk: false,
+    paraphraseConcise:
+      'Transformer attention layers capture dependencies across any token distance in parallel, removing sequential recurrence.',
+    paraphraseSynthesis:
+      'Vaswani et al. established that multi-head self-attention models long-range sequence relationships directly.',
+  },
+  brown2020: {
+    id: 'brown2020',
+    title: 'Language Models are Few-Shot Learners',
+    meta: 'Brown et al. · NeurIPS 2020 · pp. 1877–1901',
+    shortMeta: 'Brown et al. · 2020 · 1 citation',
+    doi: 'DOI: 10.5555/3495724.3495883',
+    location: 'Section 1, p. 3',
+    excerptPrefix: '"...',
+    excerptHighlight: 'Scaling up language models greatly improves task-agnostic, few-shot performance',
+    excerptSuffix: ', sometimes even reaching competitiveness with prior fine-tuning..."',
+    match: '14% match',
+    risk: false,
+    paraphraseConcise:
+      'Larger autoregressive models adapt to new tasks from a handful of in-context demonstrations without gradient updates.',
+    paraphraseSynthesis:
+      'Brown et al. showed that scale enables robust in-context learning across diverse benchmarks.',
+  },
+  singhal2023: {
+    id: 'singhal2023',
+    title: 'Large Language Models Encode Clinical Knowledge',
+    meta: 'Singhal et al. · Nature 2023 · pp. 172–180',
+    shortMeta: 'Singhal et al. · 2023 · 1 citation',
+    doi: 'DOI: 10.1038/s41586-023-06291-2',
+    location: 'Results, p. 175',
+    excerptPrefix: '"...',
+    excerptHighlight: 'Med-PaLM 2 reached 86.5% accuracy on MedQA',
+    excerptSuffix: ' when combined with instruction prompt tuning and ensemble refinement..."',
+    match: '16% match',
+    risk: false,
+    paraphraseConcise:
+      'Instruction-tuned clinical models reach strong benchmark performance on medical exams when guided by structured reasoning prompts.',
+    paraphraseSynthesis:
+      'Singhal et al. report substantial gains on clinical QA benchmarks using instruction prompt tuning.',
+  },
+};
+
+const STYLE_FORMATS: Record<CitationStyleKey, Record<CiteKey, string>> = {
+  apa7: {
+    vaswani2017: '(Vaswani et al., 2017)',
+    lewis2020: '(Lewis et al., 2020)',
+    brown2020: '(Brown et al., 2020)',
+    singhal2023: '(Singhal et al., 2023)',
+  },
+  mla9: {
+    vaswani2017: '(Vaswani et al. 5998)',
+    lewis2020: '(Lewis et al. 9459)',
+    brown2020: '(Brown et al. 1877)',
+    singhal2023: '(Singhal et al. 172)',
+  },
+  chicago17: {
+    vaswani2017: '(Vaswani et al. 2017)',
+    lewis2020: '(Lewis et al. 2020)',
+    brown2020: '(Brown et al. 2020)',
+    singhal2023: '(Singhal et al. 2023)',
+  },
+  ieee: {
+    vaswani2017: '[1]',
+    lewis2020: '[2]',
+    brown2020: '[3]',
+    singhal2023: '[4]',
+  },
+};
+
+const PAPER_ORDER: readonly CiteKey[] = ['lewis2020', 'vaswani2017', 'brown2020', 'singhal2023'];
 
 interface ChatMessage {
   id: string;
@@ -66,14 +214,33 @@ const INITIAL_MESSAGES: ChatMessage[] = [
 export function DocumentEditorPage() {
   const { docId } = useParams<{ docId: string }>();
   const navigate = useNavigate();
-  const { files, updateDocumentContent } = useFolioStore();
+  const { files, updateDocumentContent, mendeleySyncStatus, syncMendeleyLibrary } = useFolioStore();
   const file = files.find((f) => f.id === docId) ?? files[0];
 
   const [mode, setMode] = useState<EditorMode>('document');
   const [activeTab, setActiveTab] = useState<RibbonTab>('Home');
   const [activeOutline, setActiveOutline] = useState<string>('2.1 Retrieval-Augmented Generation');
   const [isAiOpen, setIsAiOpen] = useState(true);
+  const [rightTab, setRightTab] = useState<RightSidebarTab>('assistant');
+  const [citeSubTab, setCiteSubTab] = useState<CiteSubTab>('selected');
+  const [citationStyleKey, setCitationStyleKey] = useState<CitationStyleKey>('apa7');
+  const [activeCiteId, setActiveCiteId] = useState<CiteKey>('lewis2020');
+  const [showCitedPassage, setShowCitedPassage] = useState(true);
+  const [showMoreSettings, setShowMoreSettings] = useState(true);
+  const [paraphraseTone, setParaphraseTone] = useState<'concise' | 'synthesis'>('concise');
+  const [includePageNumber, setIncludePageNumber] = useState(false);
+  const [suppressAuthor, setSuppressAuthor] = useState(false);
+  const [paraphrasedIds, setParaphrasedIds] = useState<Partial<Record<CiteKey, boolean>>>({});
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isCiteModalOpen, setIsCiteModalOpen] = useState(false);
+  const [citeModalSearch, setCiteModalSearch] = useState('');
+  const [pageSize, setPageSize] = useState<'us-letter' | 'a4' | 'ieee'>('us-letter');
+  const [pageMargin, setPageMargin] = useState<'1in' | '0.5in' | '1.25in'>('1in');
+  const [pageColumns, setPageColumns] = useState<'1' | '2'>('1');
+  const [lineSpacing, setLineSpacing] = useState<'1.5' | '1.15' | '2.0'>('1.5');
+  const [textStyle, setTextStyle] = useState('Normal text');
+  const [fontFamily, setFontFamily] = useState('Lato');
+  const [fontSize, setFontSize] = useState('13.5 pt');
   const [selectedCitation, setSelectedCitation] = useState<string>('Lewis et al. (2020)');
   const [ragParagraph, setRagParagraph] = useState(
     'RAG models combine a pre-trained parametric seq2seq memory with a non-parametric dense vector index of Wikipedia, accessed through a neural retriever to condition every generated token (Lewis et al., 2020).',
@@ -82,6 +249,42 @@ export function DocumentEditorPage() {
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [chatInput, setChatInput] = useState('');
   const [chatError, setChatError] = useState<string | null>(null);
+  const [isChatLoading, setIsChatLoading] = useState(false);
+  const [typstSvg, setTypstSvg] = useState<string>('');
+  const [typstStatus, setTypstStatus] = useState<'idle' | 'compiling' | 'ready' | 'error'>('idle');
+  const [typstError, setTypstError] = useState<string | null>(null);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const compileIdRef = useRef(0);
+
+  const activePaper = INSPECTOR_PAPERS[activeCiteId];
+  const isParaphrased = Boolean(paraphrasedIds[activeCiteId]);
+  const isRiskCitation = activePaper.risk && !isParaphrased;
+  const activeMatchLabel = isParaphrased ? '12% match' : activePaper.match;
+  const paraphrasePreview =
+    paraphraseTone === 'concise' ? activePaper.paraphraseConcise : activePaper.paraphraseSynthesis;
+
+  const typstSource = file?.typstSource ?? '';
+
+  useEffect(() => {
+    if (mode !== 'typst' || !typstSource.trim()) {
+      return;
+    }
+    const requestId = compileIdRef.current + 1;
+    compileIdRef.current = requestId;
+    setTypstStatus('compiling');
+    setTypstError(null);
+    void compileTypstToSvg(typstSource)
+      .then((svg) => {
+        if (compileIdRef.current !== requestId) return;
+        setTypstSvg(svg);
+        setTypstStatus('ready');
+      })
+      .catch((err: unknown) => {
+        if (compileIdRef.current !== requestId) return;
+        setTypstStatus('error');
+        setTypstError(err instanceof Error ? err.message : 'Typst compilation failed.');
+      });
+  }, [mode, typstSource]);
 
   if (!file) {
     return (
@@ -104,7 +307,7 @@ export function DocumentEditorPage() {
     );
   }
 
-  const handleSendChat = (e: SyntheticEvent<HTMLFormElement>) => {
+  const handleSendChat = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = chatInput.trim();
     if (!trimmed) {
@@ -112,16 +315,68 @@ export function DocumentEditorPage() {
       return;
     }
     setChatError(null);
-    setMessages((prev) => [
-      ...prev,
-      { id: `u-${String(Date.now())}`, role: 'user', text: trimmed },
-      {
-        id: `a-${String(Date.now())}`,
-        role: 'assistant',
-        text: `Reviewed "${trimmed}" in ${activeOutline} (${selectedCitation}). Citation support and ${file.style} formatting checks are up to date.`,
-      },
-    ]);
     setChatInput('');
+    const userMessage: ChatMessage = {
+      id: `u-${String(Date.now())}`,
+      role: 'user',
+      text: trimmed,
+    };
+    setMessages((prev) => [...prev, userMessage]);
+    setIsChatLoading(true);
+    try {
+      const result = await auditCitation({
+        instruction: trimmed,
+        mode: 'chat',
+        sectionTitle: activeOutline,
+        claimText: ragParagraph,
+        citation: {
+          title: activePaper.title,
+          authors: activePaper.shortMeta,
+          year: 2020,
+          quote: activePaper.excerptHighlight,
+        },
+      });
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${String(Date.now())}`,
+          role: 'assistant',
+          text: result.reply,
+        },
+      ]);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'AI Assistant request failed.');
+    } finally {
+      setIsChatLoading(false);
+    }
+  };
+
+  const handleExportTypstPdf = async () => {
+    setIsExportingPdf(true);
+    setTypstError(null);
+    try {
+      const pdfBytes = await compileTypstToPdf(file.typstSource);
+      if (!pdfBytes) {
+        throw new Error('Typst compiler did not return PDF output.');
+      }
+      if (typeof URL.createObjectURL === 'function') {
+        const buffer = new Uint8Array(pdfBytes);
+        const blob = new Blob([buffer], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${file.title.replace(/\.(docx|typ|tex|md)$/i, '')}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      }
+    } catch (err) {
+      setTypstStatus('error');
+      setTypstError(err instanceof Error ? err.message : 'Failed to export Typst PDF.');
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   return (
@@ -140,14 +395,13 @@ export function DocumentEditorPage() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          height: '52px',
-          padding: `0 ${tokens.spacing[4]}`,
-          backgroundColor: tokens.colors.surface.white,
+          padding: `8px ${tokens.spacing[4]} 9px`,
+          backgroundColor: tokens.colors.surface.subtle,
           borderBottom: `1px solid ${tokens.colors.border.default}`,
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
           <Link
             to={ROUTES.workspace}
             aria-label="Back to Folio workspace"
@@ -161,16 +415,17 @@ export function DocumentEditorPage() {
               backgroundColor: tokens.colors.brand.primary,
               color: tokens.colors.text.inverse,
               textDecoration: 'none',
+              flexShrink: 0,
             }}
           >
-            <BookOpen size={16} />
+            <BookOpen size={18} />
           </Link>
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spacing[3] }}>
             <span
               style={{
                 fontFamily: tokens.fontFamily,
-                fontSize: tokens.typeScale.sm.fontSize,
-                lineHeight: tokens.typeScale.sm.lineHeight,
+                fontSize: tokens.typeScale.md.fontSize,
+                lineHeight: tokens.typeScale.md.lineHeight,
                 fontWeight: tokens.fontWeight.bold,
                 color: tokens.colors.text.primary,
               }}
@@ -180,9 +435,9 @@ export function DocumentEditorPage() {
             <span
               style={{
                 fontFamily: tokens.fontFamily,
-                fontSize: tokens.typeScale.xs.fontSize,
-                lineHeight: tokens.typeScale.xs.lineHeight,
-                color: tokens.colors.text.muted,
+                fontSize: tokens.typeScale.smRelaxed.fontSize,
+                lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                color: tokens.colors.text.secondary,
               }}
             >
               Saved {file.updatedAt}
@@ -195,6 +450,7 @@ export function DocumentEditorPage() {
             style={{
               fontFamily: tokens.fontFamily,
               fontSize: tokens.typeScale.xs.fontSize,
+              lineHeight: tokens.typeScale.xs.lineHeight,
               color: tokens.colors.text.secondary,
               fontVariantNumeric: 'tabular-nums',
             }}
@@ -207,15 +463,15 @@ export function DocumentEditorPage() {
             value={mode}
             onChange={setMode}
             options={[
-              { value: 'document', label: 'Document' },
-              { value: 'typst', label: 'Typst' },
+              { value: 'document', label: 'Document', icon: <FileText size={15} /> },
+              { value: 'typst', label: 'Typst', icon: <Code2 size={15} /> },
             ]}
           />
 
           <Button
             variant="secondary"
             size="sm"
-            icon={<Download size={14} />}
+            icon={<Download size={16} />}
             onClick={() => {
               setIsExportOpen(true);
             }}
@@ -230,14 +486,13 @@ export function DocumentEditorPage() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          height: '40px',
           padding: `0 ${tokens.spacing[4]}`,
-          backgroundColor: tokens.colors.surface.white,
+          backgroundColor: tokens.colors.surface.subtle,
           borderBottom: `1px solid ${tokens.colors.border.default}`,
           flexShrink: 0,
         }}
       >
-        <div role="tablist" aria-label="Editor ribbon" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+        <div role="tablist" aria-label="Editor ribbon" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
           {(['Home', 'Insert', 'Format', 'Citations', 'Review'] as const).map((tab) => {
             const active = activeTab === tab;
             return (
@@ -250,15 +505,16 @@ export function DocumentEditorPage() {
                   setActiveTab(tab);
                 }}
                 style={{
-                  height: '32px',
-                  padding: `0 ${tokens.spacing[3]}`,
-                  borderRadius: tokens.radius.control,
+                  height: '36px',
+                  padding: `0 ${tokens.spacing[1]}`,
                   border: 'none',
-                  backgroundColor: active ? tokens.colors.surface.mint : tokens.colors.border.transparent,
-                  color: active ? tokens.colors.brand.inkOnMint : tokens.colors.text.secondary,
+                  borderBottom: `2px solid ${active ? tokens.colors.brand.primary : tokens.colors.border.transparent}`,
+                  backgroundColor: tokens.colors.border.transparent,
+                  color: active ? tokens.colors.brand.primary : tokens.colors.text.secondary,
                   fontFamily: tokens.fontFamily,
-                  fontSize: tokens.typeScale.xs.fontSize,
-                  fontWeight: active ? tokens.fontWeight.bold : tokens.fontWeight.regular,
+                  fontSize: tokens.typeScale.sm.fontSize,
+                  lineHeight: tokens.typeScale.sm.lineHeight,
+                  fontWeight: tokens.fontWeight.regular,
                   cursor: 'pointer',
                 }}
               >
@@ -268,61 +524,396 @@ export function DocumentEditorPage() {
           })}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
-          <Badge variant="mint">{file.style} active</Badge>
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+          <span
+            style={{
+              fontFamily: tokens.fontFamily,
+              fontSize: tokens.typeScale.smRelaxed.fontSize,
+              lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+              color: tokens.colors.text.secondary,
+            }}
+          >
+            {file.style} active
+          </span>
           <Button
             variant="secondary"
             size="sm"
-            icon={<Table2 size={14} />}
+            shape="control"
+            icon={<Table2 size={15} />}
             onClick={() => {
               void navigate(citationTablePath(file.id));
             }}
+            style={{
+              height: '28px',
+              paddingLeft: '9px',
+              paddingRight: '9px',
+              fontSize: tokens.typeScale.xs.fontSize,
+              fontWeight: tokens.fontWeight.bold,
+              color: tokens.colors.brand.primary,
+              letterSpacing: '0.2px',
+            }}
           >
-            Citation table
+            Citation table →
           </Button>
         </div>
       </div>
 
       <div
+        role="tabpanel"
+        aria-label={`${activeTab} toolbar`}
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          height: '40px',
-          padding: `0 ${tokens.spacing[4]}`,
-          backgroundColor: tokens.colors.surface.subtle,
+          padding: `${tokens.spacing[2]} ${tokens.spacing[4]}`,
+          backgroundColor: tokens.colors.surface.white,
           borderBottom: `1px solid ${tokens.colors.border.default}`,
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
-          <Badge variant="neutral">Normal text</Badge>
-          <Badge variant="neutral">Lato</Badge>
-          <Badge variant="neutral">13.5 pt</Badge>
-          <span style={{ width: '1px', height: '16px', backgroundColor: tokens.colors.border.default }} />
-          <Button variant="ghost" size="sm" aria-label="Bold">
-            <Bold size={14} />
-          </Button>
-          <Button variant="ghost" size="sm" aria-label="Italic">
-            <Italic size={14} />
-          </Button>
-          <Button variant="ghost" size="sm" aria-label="Underline">
-            <Underline size={14} />
-          </Button>
-          <Button variant="ghost" size="sm" aria-label="Align left">
-            <AlignLeft size={14} />
-          </Button>
-          <span style={{ width: '1px', height: '16px', backgroundColor: tokens.colors.border.default }} />
-          <Button
-            variant="mint"
-            size="sm"
-            onClick={() => {
-              void navigate(citationTablePath(file.id));
-            }}
-          >
-            Cite paper
-          </Button>
-        </div>
+        {activeTab === 'Home' && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacing[3] }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+              <Button variant="ghost" size="sm" shape="control" aria-label="Undo" style={{ width: '32px', padding: 0 }}>
+                <Undo2 size={18} />
+              </Button>
+              <Button variant="ghost" size="sm" shape="control" aria-label="Redo" style={{ width: '32px', padding: 0 }}>
+                <Redo2 size={18} />
+              </Button>
+            </div>
+            <span style={{ width: '1px', height: '16px', backgroundColor: tokens.colors.border.default }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+              <select
+                aria-label="Text style"
+                value={textStyle}
+                onChange={(e) => {
+                  setTextStyle(e.target.value);
+                }}
+                style={{
+                  height: '32px',
+                  padding: `0 ${tokens.spacing[2]}`,
+                  borderRadius: tokens.radius.control,
+                  border: `1px solid ${tokens.colors.border.default}`,
+                  backgroundColor: tokens.colors.surface.white,
+                  color: tokens.colors.text.primary,
+                  fontFamily: tokens.fontFamily,
+                  fontSize: tokens.typeScale.smRelaxed.fontSize,
+                }}
+              >
+                <option value="Normal text">Normal text</option>
+                <option value="Heading 1">Heading 1</option>
+                <option value="Heading 2">Heading 2</option>
+              </select>
+              <select
+                aria-label="Font family"
+                value={fontFamily}
+                onChange={(e) => {
+                  setFontFamily(e.target.value);
+                }}
+                style={{
+                  height: '32px',
+                  padding: `0 ${tokens.spacing[2]}`,
+                  borderRadius: tokens.radius.control,
+                  border: `1px solid ${tokens.colors.border.default}`,
+                  backgroundColor: tokens.colors.surface.white,
+                  color: tokens.colors.text.primary,
+                  fontFamily: tokens.fontFamily,
+                  fontSize: tokens.typeScale.smRelaxed.fontSize,
+                }}
+              >
+                <option value="Lato">Lato</option>
+              </select>
+              <select
+                aria-label="Font size"
+                value={fontSize}
+                onChange={(e) => {
+                  setFontSize(e.target.value);
+                }}
+                style={{
+                  height: '32px',
+                  padding: `0 ${tokens.spacing[2]}`,
+                  borderRadius: tokens.radius.control,
+                  border: `1px solid ${tokens.colors.border.default}`,
+                  backgroundColor: tokens.colors.surface.white,
+                  color: tokens.colors.text.primary,
+                  fontFamily: tokens.fontFamily,
+                  fontSize: tokens.typeScale.xs.fontSize,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                <option value="13.5 pt">13.5 pt</option>
+              </select>
+            </div>
+            <span style={{ width: '1px', height: '16px', backgroundColor: tokens.colors.border.default }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+              <Button variant="ghost" size="sm" shape="control" aria-label="Bold" style={{ width: '32px', padding: 0 }}>
+                <Bold size={18} />
+              </Button>
+              <Button variant="ghost" size="sm" shape="control" aria-label="Italic" style={{ width: '32px', padding: 0 }}>
+                <Italic size={18} />
+              </Button>
+              <Button variant="ghost" size="sm" shape="control" aria-label="Underline" style={{ width: '32px', padding: 0 }}>
+                <Underline size={18} />
+              </Button>
+            </div>
+            <span style={{ width: '1px', height: '16px', backgroundColor: tokens.colors.border.default }} />
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Quote size={16} style={{ color: tokens.colors.brand.primary }} />}
+              onClick={() => {
+                setIsCiteModalOpen(true);
+              }}
+            >
+              Cite paper
+            </Button>
+          </div>
+        )}
+
+        {activeTab === 'Insert' && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacing[3] }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+              <Button variant="ghost" size="sm" shape="control" icon={<Table2 size={16} style={{ color: tokens.colors.brand.primary }} />}>
+                Table
+              </Button>
+              <Button variant="ghost" size="sm" shape="control" icon={<Image size={16} style={{ color: tokens.colors.brand.primary }} />}>
+                Figure
+              </Button>
+              <Button variant="ghost" size="sm" shape="control" icon={<Sigma size={16} style={{ color: tokens.colors.brand.primary }} />}>
+                Equation
+              </Button>
+            </div>
+            <span style={{ width: '1px', height: '16px', backgroundColor: tokens.colors.border.default }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+              <Button variant="ghost" size="sm" shape="control" icon={<ListOrdered size={16} />}>
+                Footnote
+              </Button>
+              <Button variant="ghost" size="sm" shape="control" icon={<Link2 size={16} />}>
+                Cross-reference
+              </Button>
+              <Button variant="ghost" size="sm" shape="control" icon={<SeparatorHorizontal size={16} />}>
+                Page break
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'Format' && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacing[3] }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1], fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.secondary }}>
+                <Ruler size={16} style={{ color: tokens.colors.brand.primary }} />
+                <span>Size</span>
+                <select
+                  aria-label="Page dimensions"
+                  value={pageSize}
+                  onChange={(e) => {
+                    const next = e.target.value as 'us-letter' | 'a4' | 'ieee';
+                    setPageSize(next);
+                    const paperVal = next === 'a4' ? 'a4' : 'us-letter';
+                    updateDocumentContent(file.id, {
+                      typstSource: file.typstSource.replace(
+                        /#set page\([^)]*\)/,
+                        `#set page(paper: "${paperVal}", margin: ${pageMargin}, columns: ${pageColumns})`,
+                      ),
+                    });
+                  }}
+                  style={{
+                    height: '32px',
+                    padding: `0 ${tokens.spacing[2]}`,
+                    borderRadius: tokens.radius.control,
+                    border: `1px solid ${tokens.colors.border.default}`,
+                    backgroundColor: tokens.colors.surface.white,
+                    color: tokens.colors.text.primary,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.smRelaxed.fontSize,
+                  }}
+                >
+                  <option value="us-letter">US Letter (8.5 × 11 in)</option>
+                  <option value="a4">A4 (210 × 297 mm)</option>
+                  <option value="ieee">IEEE Conference (8.5 × 11 in)</option>
+                </select>
+              </label>
+
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1], fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.secondary }}>
+                <SlidersHorizontal size={16} style={{ color: tokens.colors.brand.primary }} />
+                <span>Margins</span>
+                <select
+                  aria-label="Page margins"
+                  value={pageMargin}
+                  onChange={(e) => {
+                    const next = e.target.value as '1in' | '0.5in' | '1.25in';
+                    setPageMargin(next);
+                    const paperVal = pageSize === 'a4' ? 'a4' : 'us-letter';
+                    updateDocumentContent(file.id, {
+                      typstSource: file.typstSource.replace(
+                        /#set page\([^)]*\)/,
+                        `#set page(paper: "${paperVal}", margin: ${next}, columns: ${pageColumns})`,
+                      ),
+                    });
+                  }}
+                  style={{
+                    height: '32px',
+                    padding: `0 ${tokens.spacing[2]}`,
+                    borderRadius: tokens.radius.control,
+                    border: `1px solid ${tokens.colors.border.default}`,
+                    backgroundColor: tokens.colors.surface.white,
+                    color: tokens.colors.text.primary,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.smRelaxed.fontSize,
+                  }}
+                >
+                  <option value="1in">Normal (1 in)</option>
+                  <option value="0.5in">Narrow (0.5 in)</option>
+                  <option value="1.25in">Wide (1.25 in)</option>
+                </select>
+              </label>
+            </div>
+
+            <span style={{ width: '1px', height: '16px', backgroundColor: tokens.colors.border.default }} />
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1], fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.secondary }}>
+                <Columns2 size={16} />
+                <span>Columns</span>
+                <select
+                  aria-label="Page columns"
+                  value={pageColumns}
+                  onChange={(e) => {
+                    const next = e.target.value as '1' | '2';
+                    setPageColumns(next);
+                    const paperVal = pageSize === 'a4' ? 'a4' : 'us-letter';
+                    updateDocumentContent(file.id, {
+                      typstSource: file.typstSource.replace(
+                        /#set page\([^)]*\)/,
+                        `#set page(paper: "${paperVal}", margin: ${pageMargin}, columns: ${next})`,
+                      ),
+                    });
+                  }}
+                  style={{
+                    height: '32px',
+                    padding: `0 ${tokens.spacing[2]}`,
+                    borderRadius: tokens.radius.control,
+                    border: `1px solid ${tokens.colors.border.default}`,
+                    backgroundColor: tokens.colors.surface.white,
+                    color: tokens.colors.text.primary,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.smRelaxed.fontSize,
+                  }}
+                >
+                  <option value="1">1 Column</option>
+                  <option value="2">2 Columns</option>
+                </select>
+              </label>
+
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1], fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.secondary }}>
+                <AlignJustify size={16} />
+                <span>Spacing</span>
+                <select
+                  aria-label="Line spacing"
+                  value={lineSpacing}
+                  onChange={(e) => {
+                    setLineSpacing(e.target.value as '1.5' | '1.15' | '2.0');
+                  }}
+                  style={{
+                    height: '32px',
+                    padding: `0 ${tokens.spacing[2]}`,
+                    borderRadius: tokens.radius.control,
+                    border: `1px solid ${tokens.colors.border.default}`,
+                    backgroundColor: tokens.colors.surface.white,
+                    color: tokens.colors.text.primary,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.xs.fontSize,
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  <option value="1.5">1.5×</option>
+                  <option value="1.15">1.15×</option>
+                  <option value="2.0">2.0×</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'Citations' && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacing[3] }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Quote size={16} style={{ color: tokens.colors.brand.primary }} />}
+                onClick={() => {
+                  setIsCiteModalOpen(true);
+                }}
+              >
+                Insert citation
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                shape="control"
+                disabled={mendeleySyncStatus === 'syncing'}
+                icon={mendeleySyncStatus === 'synced' ? <Check size={16} style={{ color: tokens.colors.brand.primary }} /> : <RefreshCw size={16} style={{ color: tokens.colors.brand.primary }} />}
+                onClick={() => {
+                  void syncMendeleyLibrary();
+                }}
+              >
+                {mendeleySyncStatus === 'syncing' ? 'Syncing...' : mendeleySyncStatus === 'synced' ? 'Synced Mendeley' : 'Sync Mendeley'}
+              </Button>
+            </div>
+            <span style={{ width: '1px', height: '16px', backgroundColor: tokens.colors.border.default }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+              <Button variant="ghost" size="sm" shape="control" icon={<Library size={16} />}>
+                Insert bibliography
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                shape="control"
+                icon={<Table2 size={16} />}
+                onClick={() => {
+                  void navigate(citationTablePath(file.id));
+                }}
+              >
+                Manage sources
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'Review' && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacing[3] }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+              <Button variant="ghost" size="sm" shape="control" icon={<SpellCheck size={16} style={{ color: tokens.colors.brand.primary }} />}>
+                Spelling &amp; grammar
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                shape="control"
+                icon={<ScanSearch size={16} style={{ color: tokens.colors.text.risk }} />}
+                onClick={() => {
+                  setIsAiOpen(true);
+                  setRightTab('citations');
+                  setCiteSubTab('selected');
+                  setShowMoreSettings(true);
+                }}
+              >
+                Similarity check
+              </Button>
+            </div>
+            <span style={{ width: '1px', height: '16px', backgroundColor: tokens.colors.border.default }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+              <Button variant="ghost" size="sm" shape="control" icon={<FilePenLine size={16} />}>
+                Track changes
+              </Button>
+              <Button variant="ghost" size="sm" shape="control" icon={<MessageSquarePlus size={16} />}>
+                New comment
+              </Button>
+            </div>
+          </div>
+        )}
 
         <Button
           variant={isAiOpen ? 'primary' : 'secondary'}
@@ -347,25 +938,27 @@ export function DocumentEditorPage() {
         <aside
           aria-label="Document outline"
           style={{
-            width: '216px',
+            width: '240px',
             flexShrink: 0,
             overflowY: 'auto',
-            padding: tokens.spacing[4],
-            backgroundColor: tokens.colors.surface.white,
+            padding: `${tokens.spacing[4]} 13px ${tokens.spacing[4]} ${tokens.spacing[3]}`,
+            backgroundColor: tokens.colors.surface.subtle,
             borderRight: `1px solid ${tokens.colors.border.default}`,
             display: 'flex',
             flexDirection: 'column',
             gap: tokens.spacing[3],
+            boxSizing: 'border-box',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: `0 ${tokens.spacing[2]}` }}>
             <span
               style={{
                 fontFamily: tokens.fontFamily,
-                fontSize: tokens.typeScale.xs.fontSize,
-                fontWeight: tokens.fontWeight.bold,
-                color: tokens.colors.text.muted,
-                letterSpacing: '0.04em',
+                fontSize: tokens.typeScale.sm.fontSize,
+                lineHeight: tokens.typeScale.sm.lineHeight,
+                fontWeight: tokens.fontWeight.regular,
+                color: tokens.colors.text.secondary,
+                letterSpacing: '0.65px',
               }}
             >
               OUTLINE
@@ -374,7 +967,8 @@ export function DocumentEditorPage() {
               style={{
                 fontFamily: tokens.fontFamily,
                 fontSize: tokens.typeScale.xs.fontSize,
-                color: tokens.colors.text.muted,
+                lineHeight: tokens.typeScale.xs.lineHeight,
+                color: tokens.colors.text.secondary,
               }}
             >
               6 sections
@@ -384,6 +978,7 @@ export function DocumentEditorPage() {
           <nav style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
             {OUTLINE_ITEMS.map((item) => {
               const active = activeOutline === item;
+              const isSub = item.startsWith('2.1') || item.startsWith('2.2');
               return (
                 <button
                   key={item}
@@ -393,15 +988,15 @@ export function DocumentEditorPage() {
                   }}
                   style={{
                     textAlign: 'left',
-                    padding: `${tokens.spacing[2]} ${tokens.spacing[2]}`,
+                    padding: `${tokens.spacing[1]} ${tokens.spacing[2]} ${tokens.spacing[1]} ${isSub ? tokens.spacing[4] : tokens.spacing[2]}`,
                     borderRadius: tokens.radius.control,
                     border: 'none',
                     backgroundColor: active ? tokens.colors.surface.mint : tokens.colors.border.transparent,
                     color: active ? tokens.colors.brand.inkOnMint : tokens.colors.text.secondary,
                     fontFamily: tokens.fontFamily,
-                    fontSize: tokens.typeScale.xs.fontSize,
-                    lineHeight: tokens.typeScale.xs.lineHeight,
-                    fontWeight: active ? tokens.fontWeight.bold : tokens.fontWeight.regular,
+                    fontSize: isSub ? tokens.typeScale.sm.fontSize : tokens.typeScale.base.fontSize,
+                    lineHeight: isSub ? tokens.typeScale.sm.lineHeight : tokens.typeScale.baseRelaxed.lineHeight,
+                    fontWeight: tokens.fontWeight.regular,
                     cursor: 'pointer',
                   }}
                 >
@@ -418,105 +1013,185 @@ export function DocumentEditorPage() {
             flex: 1,
             minWidth: 0,
             overflowY: 'auto',
-            padding: tokens.spacing[6],
+            padding: tokens.spacing[8],
+            backgroundColor: tokens.colors.surface.white,
             display: 'flex',
             justifyContent: 'center',
+            alignItems: 'flex-start',
           }}
         >
           {mode === 'typst' ? (
             <div
               style={{
                 width: '100%',
-                maxWidth: '680px',
+                maxWidth: '1080px',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: tokens.spacing[3],
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing[3] }}>
                 <span style={{ fontSize: tokens.typeScale.xs.fontSize, fontWeight: tokens.fontWeight.bold, color: tokens.colors.text.secondary }}>
-                  Typst Source
+                  Typst Source &amp; Live WASM Preview
                 </span>
-                <Badge variant="mint">Live syntax ready</Badge>
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  <Badge variant={typstStatus === 'error' ? 'risk' : 'mint'}>
+                    {typstStatus === 'compiling'
+                      ? 'Compiling...'
+                      : typstStatus === 'ready'
+                        ? 'Compiled WASM'
+                        : typstStatus === 'error'
+                          ? 'Compile error'
+                          : 'Live syntax ready'}
+                  </Badge>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<Download size={14} />}
+                    disabled={isExportingPdf}
+                    onClick={() => {
+                      void handleExportTypstPdf();
+                    }}
+                  >
+                    {isExportingPdf ? 'Exporting PDF...' : 'Export PDF'}
+                  </Button>
+                </div>
               </div>
-              <textarea
-                aria-label="Typst source editor"
-                value={file.typstSource}
-                onChange={(e) => {
-                  updateDocumentContent(file.id, { typstSource: e.target.value });
-                }}
+              <div
                 style={{
-                  width: '100%',
-                  minHeight: '560px',
-                  padding: tokens.spacing[6],
-                  borderRadius: tokens.radius.none,
-                  border: `1px solid ${tokens.colors.border.default}`,
-                  backgroundColor: tokens.colors.surface.white,
-                  color: tokens.colors.text.primary,
-                  fontFamily: tokens.fontFamily,
-                  fontSize: tokens.typeScale.smRelaxed.fontSize,
-                  lineHeight: tokens.typeScale.baseRelaxed.lineHeight,
-                  resize: 'vertical',
-                  outline: 'none',
-                  boxSizing: 'border-box',
+                  display: 'grid',
+                  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+                  gap: tokens.spacing[4],
+                  alignItems: 'stretch',
                 }}
-              />
+              >
+                <textarea
+                  aria-label="Typst source editor"
+                  value={file.typstSource}
+                  onChange={(e) => {
+                    updateDocumentContent(file.id, { typstSource: e.target.value });
+                  }}
+                  style={{
+                    width: '100%',
+                    minHeight: '560px',
+                    padding: tokens.spacing[6],
+                    borderRadius: tokens.radius.none,
+                    border: `1px solid ${tokens.colors.border.default}`,
+                    backgroundColor: tokens.colors.surface.white,
+                    color: tokens.colors.text.primary,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.smRelaxed.fontSize,
+                    lineHeight: tokens.typeScale.baseRelaxed.lineHeight,
+                    resize: 'vertical',
+                    outline: 'none',
+                    boxSizing: 'border-box',
+                  }}
+                />
+                <div
+                  aria-label="Typst compiled preview"
+                  style={{
+                    minHeight: '560px',
+                    padding: tokens.spacing[4],
+                    borderRadius: tokens.radius.none,
+                    border: `1px solid ${tokens.colors.border.default}`,
+                    backgroundColor: tokens.colors.surface.subtle,
+                    overflow: 'auto',
+                    boxSizing: 'border-box',
+                  }}
+                >
+                  {typstStatus === 'compiling' && !typstSvg && (
+                    <LoadingState label="Compiling Typst preview..." />
+                  )}
+                  {typstError && (
+                    <ErrorState title="Typst compilation error" description={typstError} />
+                  )}
+                  {typstSvg && (
+                    <div
+                      dangerouslySetInnerHTML={{ __html: typstSvg }}
+                      style={{
+                        backgroundColor: tokens.colors.surface.white,
+                        border: `1px solid ${tokens.colors.border.default}`,
+                        padding: tokens.spacing[4],
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
             </div>
           ) : (
             <article
               aria-label="Document sheet"
               style={{
                 width: '100%',
-                maxWidth: '680px',
+                maxWidth: pageSize === 'a4' ? '660px' : '680px',
                 minHeight: '780px',
-                padding: '48px 56px',
+                padding:
+                  pageMargin === '0.5in'
+                    ? '28px 32px'
+                    : pageMargin === '1.25in'
+                      ? '52px 64px'
+                      : '41px 53px',
                 borderRadius: tokens.radius.none,
                 backgroundColor: tokens.colors.surface.white,
                 border: `1px solid ${tokens.colors.border.default}`,
                 boxShadow: tokens.shadow.control,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: tokens.spacing[4],
+                gap: tokens.spacing[6],
+                columnCount: pageColumns === '2' ? 2 : 1,
+                lineHeight: lineSpacing,
                 boxSizing: 'border-box',
               }}
             >
-              <h1
+              <div
                 style={{
-                  margin: 0,
-                  fontFamily: tokens.fontFamily,
-                  fontSize: tokens.typeScale.h1.fontSize,
-                  lineHeight: tokens.typeScale.h1.lineHeight,
-                  fontWeight: tokens.fontWeight.bold,
-                  color: tokens.colors.text.primary,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: tokens.spacing[2],
+                  paddingBottom: '17px',
+                  borderBottom: `1px solid ${tokens.colors.border.default}`,
                 }}
               >
-                {file.title.replace(/\.(docx|typ|tex|md)$/i, '')}: A Comparative Study
-              </h1>
-              <p
-                style={{
-                  margin: 0,
-                  fontFamily: tokens.fontFamily,
-                  fontSize: tokens.typeScale.xs.fontSize,
-                  color: tokens.colors.text.secondary,
-                }}
-              >
-                {file.authors} · {file.affiliation}
-              </p>
+                <h1
+                  style={{
+                    margin: 0,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.display.fontSize,
+                    lineHeight: tokens.typeScale.display.lineHeight,
+                    fontWeight: tokens.fontWeight.bold,
+                    letterSpacing: '-0.5px',
+                    color: tokens.colors.text.primary,
+                  }}
+                >
+                  {file.title.replace(/\.(docx|typ|tex|md)$/i, '')}: A Comparative Study
+                </h1>
+                <p
+                  style={{
+                    margin: 0,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.base.fontSize,
+                    lineHeight: tokens.typeScale.baseRelaxed.lineHeight,
+                    color: tokens.colors.text.secondary,
+                  }}
+                >
+                  {file.authors} · {file.affiliation}
+                </p>
+              </div>
 
               <section style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
-                <h2 style={{ margin: 0, fontSize: tokens.typeScale.lg.fontSize, fontWeight: tokens.fontWeight.bold }}>
+                <h2 style={{ margin: 0, fontSize: tokens.typeScale.h2.fontSize, lineHeight: tokens.typeScale.h2.lineHeight, letterSpacing: '-0.2px', fontWeight: tokens.fontWeight.bold }}>
                   Abstract
                 </h2>
-                <p style={{ margin: 0, fontSize: tokens.typeScale.baseRelaxed.fontSize, lineHeight: tokens.typeScale.baseRelaxed.lineHeight, color: tokens.colors.text.primary }}>
+                <p style={{ margin: 0, fontSize: tokens.typeScale.lg.fontSize, lineHeight: '28px', color: tokens.colors.text.primary }}>
                   {file.abstract}
                 </p>
               </section>
 
               <section style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
-                <h2 style={{ margin: 0, fontSize: tokens.typeScale.lg.fontSize, fontWeight: tokens.fontWeight.bold }}>
+                <h2 style={{ margin: 0, fontSize: tokens.typeScale.h2.fontSize, lineHeight: tokens.typeScale.h2.lineHeight, letterSpacing: '-0.2px', fontWeight: tokens.fontWeight.bold }}>
                   1. Introduction
                 </h2>
-                <p style={{ margin: 0, fontSize: tokens.typeScale.baseRelaxed.fontSize, lineHeight: tokens.typeScale.baseRelaxed.lineHeight, color: tokens.colors.text.primary }}>
+                <p style={{ margin: 0, fontSize: tokens.typeScale.lg.fontSize, lineHeight: '28px', color: tokens.colors.text.primary }}>
                   Emergency department triage requires rapid synthesis of evolving clinical guidelines alongside patient-specific vitals.{' '}
                   <button
                     type="button"
@@ -526,12 +1201,15 @@ export function DocumentEditorPage() {
                     style={{
                       display: 'inline',
                       border: 'none',
-                      padding: '1px 4px',
+                      borderBottom: `2px solid ${tokens.colors.border.brandSecondary}`,
+                      padding: '1px 2px',
                       borderRadius: tokens.radius.highlight,
-                      backgroundColor: tokens.colors.surface.mint,
-                      color: tokens.colors.brand.inkOnMint,
+                      backgroundColor: tokens.colors.surface.mintStrong,
+                      color: tokens.colors.text.primary,
                       fontFamily: tokens.fontFamily,
-                      fontSize: tokens.typeScale.baseRelaxed.fontSize,
+                      fontSize: tokens.typeScale.lg.fontSize,
+                      lineHeight: '28px',
+                      textAlign: 'left',
                       cursor: 'pointer',
                     }}
                   >
@@ -543,41 +1221,74 @@ export function DocumentEditorPage() {
 
               <section style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <h2 style={{ margin: 0, fontSize: tokens.typeScale.md.fontSize, fontWeight: tokens.fontWeight.bold }}>
+                  <h2 style={{ margin: 0, fontSize: tokens.typeScale.xl.fontSize, lineHeight: tokens.typeScale.xl.lineHeight, letterSpacing: '-0.1px', fontWeight: tokens.fontWeight.bold }}>
                     2.1 Retrieval-Augmented Generation
                   </h2>
-                  <Badge variant="mint">Scoped to AI Assistant</Badge>
+                  <Badge variant="mint" style={{ fontWeight: tokens.fontWeight.bold, letterSpacing: '0.2px' }}>
+                    <Sparkles size={14} />
+                    <span>Scoped to AI Assistant</span>
+                  </Badge>
                 </div>
-                <p style={{ margin: 0, fontSize: tokens.typeScale.baseRelaxed.fontSize, lineHeight: tokens.typeScale.baseRelaxed.lineHeight, color: tokens.colors.text.primary }}>
+                <p style={{ margin: 0, fontSize: tokens.typeScale.lg.fontSize, lineHeight: '28px', color: tokens.colors.text.primary }}>
                   Grounding generation in external corpora mitigates factual drift.{' '}
                   <button
                     type="button"
                     onClick={() => {
                       setSelectedCitation('Lewis et al. (2020)');
+                      setActiveCiteId('lewis2020');
+                      setCiteSubTab('selected');
                     }}
                     style={{
                       display: 'inline',
                       border: 'none',
-                      padding: '1px 4px',
+                      borderBottom: `2px solid ${paraphrasedIds.lewis2020 ? tokens.colors.border.brandSecondary : tokens.colors.border.risk}`,
+                      padding: '1px 2px',
                       borderRadius: tokens.radius.highlight,
-                      backgroundColor: tokens.colors.surface.risk,
-                      color: tokens.colors.text.risk,
+                      backgroundColor: paraphrasedIds.lewis2020 ? tokens.colors.surface.mintStrong : tokens.colors.surface.risk,
+                      color: tokens.colors.text.primary,
                       fontFamily: tokens.fontFamily,
-                      fontSize: tokens.typeScale.baseRelaxed.fontSize,
+                      fontSize: tokens.typeScale.lg.fontSize,
+                      lineHeight: '28px',
                       textAlign: 'left',
                       cursor: 'pointer',
                     }}
                   >
                     {ragParagraph}
+                  </button>{' '}
+                  Subsequent work demonstrated that scaling context windows alone does not eliminate attribution errors when retrieved passages conflict with prior weights{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCitation('Brown et al. (2020)');
+                      setActiveCiteId('brown2020');
+                      setCiteSubTab('selected');
+                    }}
+                    style={{
+                      display: 'inline',
+                      border: 'none',
+                      borderBottom: `2px solid ${tokens.colors.border.brandSecondary}`,
+                      padding: '1px 2px',
+                      borderRadius: tokens.radius.highlight,
+                      backgroundColor: tokens.colors.surface.mintStrong,
+                      color: tokens.colors.text.primary,
+                      fontFamily: tokens.fontFamily,
+                      fontSize: tokens.typeScale.lg.fontSize,
+                      lineHeight: '28px',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    even in few-shot regimes where large models demonstrate strong in-context adaptation across unfamiliar tasks {STYLE_FORMATS[citationStyleKey].brown2020}
                   </button>
+                  .
                 </p>
               </section>
 
               <section style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
-                <h2 style={{ margin: 0, fontSize: tokens.typeScale.md.fontSize, fontWeight: tokens.fontWeight.bold }}>
+                <h2 style={{ margin: 0, fontSize: tokens.typeScale.xl.fontSize, lineHeight: tokens.typeScale.xl.lineHeight, letterSpacing: '-0.1px', fontWeight: tokens.fontWeight.bold }}>
                   2.2 Clinical Decision Support
                 </h2>
-                <p style={{ margin: 0, fontSize: tokens.typeScale.baseRelaxed.fontSize, lineHeight: tokens.typeScale.baseRelaxed.lineHeight, color: tokens.colors.text.primary }}>
+                <p style={{ margin: 0, fontSize: tokens.typeScale.lg.fontSize, lineHeight: '28px', color: tokens.colors.text.primary }}>
                   Prior clinical NLP systems prioritized structured ontology mapping over open-ended synthesis.{' '}
                   <button
                     type="button"
@@ -587,12 +1298,14 @@ export function DocumentEditorPage() {
                     style={{
                       display: 'inline',
                       border: 'none',
-                      padding: '1px 4px',
+                      borderBottom: `2px solid ${tokens.colors.border.brandSecondary}`,
+                      padding: '1px 2px',
                       borderRadius: tokens.radius.highlight,
-                      backgroundColor: tokens.colors.surface.mint,
-                      color: tokens.colors.brand.inkOnMint,
+                      backgroundColor: tokens.colors.surface.mintStrong,
+                      color: tokens.colors.text.primary,
                       fontFamily: tokens.fontFamily,
-                      fontSize: tokens.typeScale.baseRelaxed.fontSize,
+                      fontSize: tokens.typeScale.lg.fontSize,
+                      lineHeight: '28px',
                       textAlign: 'left',
                       cursor: 'pointer',
                     }}
@@ -610,31 +1323,622 @@ export function DocumentEditorPage() {
           <aside
             aria-label="AI Assistant sidebar"
             style={{
-              width: '320px',
+              width: '380px',
               flexShrink: 0,
               display: 'flex',
               flexDirection: 'column',
-              backgroundColor: tokens.colors.surface.white,
+              backgroundColor: tokens.colors.surface.subtle,
               borderLeft: `1px solid ${tokens.colors.border.default}`,
               overflow: 'hidden',
             }}
           >
             <div
+              role="tablist"
+              aria-label="Sidebar mode"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                backgroundColor: tokens.colors.surface.white,
+                borderBottom: `1px solid ${tokens.colors.border.default}`,
+                flexShrink: 0,
+              }}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === 'citations'}
+                onClick={() => {
+                  setRightTab('citations');
+                }}
+                style={{
+                  height: '44px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: tokens.spacing[1],
+                  border: 'none',
+                  borderBottom: `2px solid ${rightTab === 'citations' ? tokens.colors.brand.primary : tokens.colors.border.transparent}`,
+                  backgroundColor: tokens.colors.border.transparent,
+                  color: rightTab === 'citations' ? tokens.colors.brand.primary : tokens.colors.text.secondary,
+                  fontFamily: tokens.fontFamily,
+                  fontSize: tokens.typeScale.sm.fontSize,
+                  lineHeight: tokens.typeScale.sm.lineHeight,
+                  cursor: 'pointer',
+                }}
+              >
+                <Quote size={16} />
+                <span>Citations ({file.citationsCount})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === 'assistant'}
+                onClick={() => {
+                  setRightTab('assistant');
+                }}
+                style={{
+                  height: '44px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: tokens.spacing[1],
+                  border: 'none',
+                  borderBottom: `2px solid ${rightTab === 'assistant' ? tokens.colors.brand.primary : tokens.colors.border.transparent}`,
+                  backgroundColor: tokens.colors.border.transparent,
+                  color: rightTab === 'assistant' ? tokens.colors.brand.primary : tokens.colors.text.secondary,
+                  fontFamily: tokens.fontFamily,
+                  fontSize: tokens.typeScale.sm.fontSize,
+                  lineHeight: tokens.typeScale.sm.lineHeight,
+                  cursor: 'pointer',
+                }}
+              >
+                <Sparkles size={16} />
+                <span>AI Assistant</span>
+              </button>
+            </div>
+
+            {rightTab === 'citations' ? (
+              <div
+                role="tabpanel"
+                aria-label="Citations inspector"
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: 'auto',
+                  padding: tokens.spacing[4],
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: tokens.spacing[4],
+                }}
+              >
+                <label style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
+                  <span
+                    style={{
+                      fontFamily: tokens.fontFamily,
+                      fontSize: tokens.typeScale.sm.fontSize,
+                      lineHeight: tokens.typeScale.sm.lineHeight,
+                      color: tokens.colors.text.secondary,
+                    }}
+                  >
+                    Citation style
+                  </span>
+                  <select
+                    aria-label="Citation style"
+                    value={citationStyleKey}
+                    onChange={(e) => {
+                      setCitationStyleKey(e.target.value as CitationStyleKey);
+                    }}
+                    style={{
+                      width: '100%',
+                      height: '38px',
+                      padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                      borderRadius: tokens.radius.card,
+                      border: `1px solid ${tokens.colors.border.default}`,
+                      backgroundColor: tokens.colors.surface.white,
+                      color: tokens.colors.text.primary,
+                      fontFamily: tokens.fontFamily,
+                      fontSize: tokens.typeScale.base.fontSize,
+                    }}
+                  >
+                    <option value="apa7">APA 7th Edition</option>
+                    <option value="mla9">MLA 9th Edition</option>
+                    <option value="chicago17">Chicago 17th (Author-Date)</option>
+                    <option value="ieee">IEEE Reference</option>
+                  </select>
+                </label>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+                  <div
+                    role="tablist"
+                    aria-label="Citation inspector tabs"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: tokens.spacing[4],
+                      borderBottom: `1px solid ${tokens.colors.border.default}`,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={citeSubTab === 'selected'}
+                      onClick={() => {
+                        setCiteSubTab('selected');
+                      }}
+                      style={{
+                        padding: `${tokens.spacing[2]} ${tokens.spacing[2]}`,
+                        border: 'none',
+                        borderBottom: `2px solid ${citeSubTab === 'selected' ? tokens.colors.brand.primary : tokens.colors.border.transparent}`,
+                        backgroundColor: tokens.colors.border.transparent,
+                        color: citeSubTab === 'selected' ? tokens.colors.brand.primary : tokens.colors.text.secondary,
+                        fontFamily: tokens.fontFamily,
+                        fontSize: tokens.typeScale.sm.fontSize,
+                        lineHeight: tokens.typeScale.sm.lineHeight,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Selected quote
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={citeSubTab === 'library'}
+                      onClick={() => {
+                        setCiteSubTab('library');
+                      }}
+                      style={{
+                        padding: `${tokens.spacing[2]} ${tokens.spacing[2]}`,
+                        border: 'none',
+                        borderBottom: `2px solid ${citeSubTab === 'library' ? tokens.colors.brand.primary : tokens.colors.border.transparent}`,
+                        backgroundColor: tokens.colors.border.transparent,
+                        color: citeSubTab === 'library' ? tokens.colors.brand.primary : tokens.colors.text.secondary,
+                        fontFamily: tokens.fontFamily,
+                        fontSize: tokens.typeScale.sm.fontSize,
+                        lineHeight: tokens.typeScale.sm.lineHeight,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      All papers ({PAPER_ORDER.length})
+                    </button>
+                  </div>
+
+                  {citeSubTab === 'selected' ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span
+                          style={{
+                            fontFamily: tokens.fontFamily,
+                            fontSize: tokens.typeScale.xs.fontSize,
+                            fontWeight: tokens.fontWeight.bold,
+                            letterSpacing: '0.6px',
+                            textTransform: 'uppercase',
+                            color: tokens.colors.text.secondary,
+                          }}
+                        >
+                          Linked source paper
+                        </span>
+                        <Badge
+                          variant={isRiskCitation ? 'risk' : 'mint'}
+                          style={{ fontVariantNumeric: 'tabular-nums' }}
+                        >
+                          {isRiskCitation ? <AlertTriangle size={14} /> : <CheckCircle2 size={14} />}
+                          <span>{activeMatchLabel}</span>
+                        </Badge>
+                      </div>
+
+                      <article
+                        style={{
+                          padding: tokens.spacing[4],
+                          borderRadius: tokens.radius.panel,
+                          border: `1px solid ${tokens.colors.brand.primary}`,
+                          backgroundColor: tokens.colors.surface.white,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: tokens.spacing[3],
+                        }}
+                      >
+                        <header style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
+                          <h3
+                            style={{
+                              margin: 0,
+                              fontFamily: tokens.fontFamily,
+                              fontSize: tokens.typeScale.md.fontSize,
+                              lineHeight: tokens.typeScale.md.lineHeight,
+                              fontWeight: tokens.fontWeight.bold,
+                              color: tokens.colors.text.primary,
+                            }}
+                          >
+                            {activePaper.title}
+                          </h3>
+                          <p
+                            style={{
+                              margin: 0,
+                              fontFamily: tokens.fontFamily,
+                              fontSize: tokens.typeScale.smRelaxed.fontSize,
+                              lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                              color: tokens.colors.text.secondary,
+                            }}
+                          >
+                            {activePaper.meta}
+                          </p>
+                          <span
+                            style={{
+                              fontFamily: tokens.fontFamily,
+                              fontSize: tokens.typeScale.xs.fontSize,
+                              lineHeight: tokens.typeScale.xs.lineHeight,
+                              color: tokens.colors.text.secondary,
+                            }}
+                          >
+                            {activePaper.doi}
+                          </span>
+                        </header>
+
+                        {showCitedPassage && (
+                          <div
+                            style={{
+                              padding: tokens.spacing[3],
+                              borderRadius: tokens.radius.card,
+                              backgroundColor: tokens.colors.surface.subtle,
+                              border: `1px solid ${tokens.colors.border.default}`,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: tokens.spacing[1],
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <span
+                                style={{
+                                  fontFamily: tokens.fontFamily,
+                                  fontSize: tokens.typeScale.xs.fontSize,
+                                  fontWeight: tokens.fontWeight.bold,
+                                  color: tokens.colors.brand.primary,
+                                }}
+                              >
+                                Cited section · {activePaper.location}
+                              </span>
+                              <span
+                                style={{
+                                  fontFamily: tokens.fontFamily,
+                                  fontSize: tokens.typeScale.xs.fontSize,
+                                  color: tokens.colors.text.secondary,
+                                }}
+                              >
+                                PDF excerpt
+                              </span>
+                            </div>
+                            <blockquote
+                              style={{
+                                margin: 0,
+                                fontFamily: tokens.fontFamily,
+                                fontSize: tokens.typeScale.base.fontSize,
+                                lineHeight: tokens.typeScale.baseRelaxed.lineHeight,
+                                color: tokens.colors.text.primary,
+                              }}
+                            >
+                              {activePaper.excerptPrefix}
+                              <mark
+                                style={{
+                                  backgroundColor: tokens.colors.surface.mint,
+                                  color: tokens.colors.brand.inkOnMint,
+                                  padding: `0 ${tokens.spacing[1]}`,
+                                  borderRadius: tokens.radius.highlight,
+                                }}
+                              >
+                                {activePaper.excerptHighlight}
+                              </mark>
+                              {activePaper.excerptSuffix}
+                            </blockquote>
+                          </div>
+                        )}
+
+                        <footer
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: tokens.spacing[2],
+                            paddingTop: tokens.spacing[2],
+                            borderTop: `1px solid ${tokens.colors.border.default}`,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            aria-expanded={showCitedPassage}
+                            onClick={() => {
+                              setShowCitedPassage((prev) => !prev);
+                            }}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: tokens.spacing[1],
+                              border: 'none',
+                              padding: 0,
+                              backgroundColor: tokens.colors.border.transparent,
+                              color: tokens.colors.brand.primary,
+                              fontFamily: tokens.fontFamily,
+                              fontSize: tokens.typeScale.sm.fontSize,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <BookOpen size={16} />
+                            <span>{showCitedPassage ? 'Hide cited passage' : 'View cited passage'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-expanded={showMoreSettings}
+                            onClick={() => {
+                              setShowMoreSettings((prev) => !prev);
+                            }}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: tokens.spacing[1],
+                              padding: `${tokens.spacing[1]} ${tokens.spacing[2]}`,
+                              borderRadius: tokens.radius.control,
+                              border: 'none',
+                              backgroundColor: tokens.colors.surface.muted,
+                              color: tokens.colors.text.primary,
+                              fontFamily: tokens.fontFamily,
+                              fontSize: tokens.typeScale.sm.fontSize,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <SlidersHorizontal size={16} />
+                            <span>More settings</span>
+                          </button>
+                        </footer>
+                      </article>
+
+                      {showMoreSettings && (
+                        <section
+                          aria-label="More citation settings"
+                          style={{
+                            padding: tokens.spacing[4],
+                            borderRadius: tokens.radius.panel,
+                            border: `1px solid ${tokens.colors.border.default}`,
+                            backgroundColor: tokens.colors.surface.white,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: tokens.spacing[3],
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing[2] }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+                              <ScanSearch size={18} style={{ color: tokens.colors.text.risk }} />
+                              <h4
+                                style={{
+                                  margin: 0,
+                                  fontFamily: tokens.fontFamily,
+                                  fontSize: tokens.typeScale.base.fontSize,
+                                  lineHeight: tokens.typeScale.base.lineHeight,
+                                  fontWeight: tokens.fontWeight.bold,
+                                  color: tokens.colors.text.primary,
+                                }}
+                              >
+                                Paraphrase check
+                              </h4>
+                            </div>
+                            <span
+                              style={{
+                                fontFamily: tokens.fontFamily,
+                                fontSize: tokens.typeScale.xs.fontSize,
+                                color: isRiskCitation ? tokens.colors.text.risk : tokens.colors.brand.primary,
+                                fontVariantNumeric: 'tabular-nums',
+                              }}
+                            >
+                              {isRiskCitation ? 'High risk' : 'Low risk'}
+                            </span>
+                          </div>
+
+                          <p
+                            style={{
+                              margin: 0,
+                              fontFamily: tokens.fontFamily,
+                              fontSize: tokens.typeScale.smRelaxed.fontSize,
+                              lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                              color: tokens.colors.text.secondary,
+                            }}
+                          >
+                            This sentence closely mirrors the source phrasing. Paraphrase to lower verbatim similarity while keeping attribution.
+                          </p>
+
+                          <div
+                            style={{
+                              padding: tokens.spacing[3],
+                              borderRadius: tokens.radius.card,
+                              backgroundColor: tokens.colors.surface.subtle,
+                              border: `1px solid ${tokens.colors.border.default}`,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: tokens.spacing[1],
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontFamily: tokens.fontFamily,
+                                fontSize: tokens.typeScale.xs.fontSize,
+                                fontWeight: tokens.fontWeight.bold,
+                                color: tokens.colors.text.secondary,
+                              }}
+                            >
+                              Suggested academic paraphrase
+                            </span>
+                            <p
+                              style={{
+                                margin: 0,
+                                fontFamily: tokens.fontFamily,
+                                fontSize: tokens.typeScale.base.fontSize,
+                                lineHeight: tokens.typeScale.baseRelaxed.lineHeight,
+                                color: tokens.colors.text.primary,
+                              }}
+                            >
+                              {paraphrasePreview}
+                            </p>
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing[2] }}>
+                            <select
+                              aria-label="Paraphrase style"
+                              value={paraphraseTone}
+                              onChange={(e) => {
+                                setParaphraseTone(e.target.value as 'concise' | 'synthesis');
+                              }}
+                              style={{
+                                height: '32px',
+                                padding: `0 ${tokens.spacing[2]}`,
+                                borderRadius: tokens.radius.card,
+                                border: `1px solid ${tokens.colors.border.default}`,
+                                backgroundColor: tokens.colors.surface.white,
+                                color: tokens.colors.text.primary,
+                                fontFamily: tokens.fontFamily,
+                                fontSize: tokens.typeScale.smRelaxed.fontSize,
+                              }}
+                            >
+                              <option value="concise">Academic concise</option>
+                              <option value="synthesis">Neutral synthesis</option>
+                            </select>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => {
+                                setParaphrasedIds((prev) => ({ ...prev, [activeCiteId]: true }));
+                                if (activeCiteId === 'lewis2020') {
+                                  setRagParagraph(`${paraphrasePreview} ${STYLE_FORMATS[citationStyleKey].lewis2020}`);
+                                }
+                              }}
+                            >
+                              Apply paraphrase
+                            </Button>
+                          </div>
+
+                          <div
+                            style={{
+                              paddingTop: tokens.spacing[2],
+                              borderTop: `1px solid ${tokens.colors.border.default}`,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: tokens.spacing[2],
+                            }}
+                          >
+                            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
+                              <span style={{ fontSize: tokens.typeScale.smRelaxed.fontSize, color: tokens.colors.text.primary }}>
+                                Include page number in citation
+                              </span>
+                              <input
+                                type="checkbox"
+                                checked={includePageNumber}
+                                onChange={(e) => {
+                                  setIncludePageNumber(e.target.checked);
+                                }}
+                              />
+                            </label>
+                            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
+                              <span style={{ fontSize: tokens.typeScale.smRelaxed.fontSize, color: tokens.colors.text.primary }}>
+                                Suppress author name (narrative)
+                              </span>
+                              <input
+                                type="checkbox"
+                                checked={suppressAuthor}
+                                onChange={(e) => {
+                                  setSuppressAuthor(e.target.checked);
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </section>
+                      )}
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
+                      {PAPER_ORDER.map((id) => {
+                        const paper = INSPECTOR_PAPERS[id];
+                        const isActive = activeCiteId === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => {
+                              setActiveCiteId(id);
+                              setCiteSubTab('selected');
+                            }}
+                            style={{
+                              textAlign: 'left',
+                              padding: tokens.spacing[3],
+                              borderRadius: tokens.radius.panel,
+                              border: `1px solid ${isActive ? tokens.colors.brand.primary : tokens.colors.border.default}`,
+                              backgroundColor: tokens.colors.surface.white,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: tokens.spacing[1],
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontFamily: tokens.fontFamily,
+                                fontSize: tokens.typeScale.base.fontSize,
+                                lineHeight: tokens.typeScale.base.lineHeight,
+                                fontWeight: tokens.fontWeight.bold,
+                                color: tokens.colors.text.primary,
+                              }}
+                            >
+                              {paper.title}
+                            </span>
+                            <span
+                              style={{
+                                fontFamily: tokens.fontFamily,
+                                fontSize: tokens.typeScale.smRelaxed.fontSize,
+                                lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                                color: tokens.colors.text.secondary,
+                              }}
+                            >
+                              {paper.shortMeta}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <>
+
+            <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
-                borderBottom: `1px solid ${tokens.colors.border.default}`,
+                padding: `${tokens.spacing[4]} ${tokens.spacing[4]} 0`,
+                gap: tokens.spacing[2],
               }}
             >
-              <Badge variant="mint">Sec 2.1 · {selectedCitation}</Badge>
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="sm"
-                icon={<Plus size={14} />}
+                shape="control"
+                icon={<History size={16} />}
+                style={{ paddingLeft: '9px', paddingRight: '9px' }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+                  <span>Sec 2.1 · {selectedCitation}</span>
+                  <ChevronDown size={14} />
+                </span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                shape="control"
+                icon={<Plus size={15} />}
                 onClick={() => {
                   setMessages(INITIAL_MESSAGES);
+                }}
+                style={{
+                  paddingLeft: '9px',
+                  paddingRight: '9px',
+                  fontSize: tokens.typeScale.xs.fontSize,
+                  fontWeight: tokens.fontWeight.bold,
+                  letterSpacing: '0.2px',
                 }}
               >
                 New
@@ -655,13 +1959,15 @@ export function DocumentEditorPage() {
                 <div
                   key={msg.id}
                   style={{
+                    alignSelf: msg.role === 'user' ? 'flex-end' : 'stretch',
+                    maxWidth: msg.role === 'user' ? '85%' : '100%',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: tokens.spacing[2],
-                    padding: tokens.spacing[3],
-                    borderRadius: tokens.radius.card,
+                    padding: msg.role === 'user' ? `${tokens.spacing[2]} ${tokens.spacing[3]}` : '13px',
+                    borderRadius: tokens.radius.panel,
                     backgroundColor:
-                      msg.role === 'user' ? tokens.colors.brand.primary : tokens.colors.surface.subtle,
+                      msg.role === 'user' ? tokens.colors.brand.primary : tokens.colors.surface.white,
                     color:
                       msg.role === 'user' ? tokens.colors.text.inverse : tokens.colors.text.primary,
                     border:
@@ -672,8 +1978,8 @@ export function DocumentEditorPage() {
                     style={{
                       margin: 0,
                       fontFamily: tokens.fontFamily,
-                      fontSize: tokens.typeScale.xs.fontSize,
-                      lineHeight: tokens.typeScale.sm.lineHeight,
+                      fontSize: tokens.typeScale.smRelaxed.fontSize,
+                      lineHeight: tokens.typeScale.smRelaxed.lineHeight,
                     }}
                   >
                     {msg.text}
@@ -684,35 +1990,46 @@ export function DocumentEditorPage() {
                         display: 'flex',
                         flexDirection: 'column',
                         gap: tokens.spacing[2],
-                        padding: tokens.spacing[3],
-                        borderRadius: tokens.radius.control,
-                        backgroundColor: tokens.colors.surface.white,
-                        border: `1px solid ${tokens.colors.border.default}`,
                       }}
                     >
-                      <span
+                      <div
                         style={{
-                          fontSize: tokens.typeScale.xs.fontSize,
-                          fontWeight: tokens.fontWeight.bold,
-                          color: tokens.colors.brand.primary,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: tokens.spacing[1],
+                          padding: '9px',
+                          borderRadius: tokens.radius.control,
+                          backgroundColor: tokens.colors.surface.subtle,
+                          border: `1px solid ${tokens.colors.border.default}`,
                         }}
                       >
-                        Suggested revision (62% similarity)
-                      </span>
-                      <p
-                        style={{
-                          margin: 0,
-                          fontSize: tokens.typeScale.xs.fontSize,
-                          lineHeight: tokens.typeScale.xs.lineHeight,
-                          color: tokens.colors.text.secondary,
-                        }}
-                      >
-                        {msg.suggestion}
-                      </p>
+                        <span
+                          style={{
+                            fontSize: tokens.typeScale.xs.fontSize,
+                            lineHeight: tokens.typeScale.xs.lineHeight,
+                            fontWeight: tokens.fontWeight.bold,
+                            letterSpacing: '0.2px',
+                            color: tokens.colors.brand.primary,
+                          }}
+                        >
+                          Suggested revision (12% similarity)
+                        </span>
+                        <p
+                          style={{
+                            margin: 0,
+                            fontSize: tokens.typeScale.base.fontSize,
+                            lineHeight: tokens.typeScale.baseRelaxed.lineHeight,
+                            color: tokens.colors.text.primary,
+                          }}
+                        >
+                          "{msg.suggestion}"
+                        </p>
+                      </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
                         <Button
                           variant="primary"
                           size="sm"
+                          shape="control"
                           icon={appliedSuggestion ? <Check size={12} /> : undefined}
                           onClick={() => {
                             if (msg.suggestion) {
@@ -720,10 +2037,30 @@ export function DocumentEditorPage() {
                               setAppliedSuggestion(true);
                             }
                           }}
+                          style={{
+                            height: '28px',
+                            paddingLeft: tokens.spacing[2],
+                            paddingRight: tokens.spacing[2],
+                            fontSize: tokens.typeScale.xs.fontSize,
+                            fontWeight: tokens.fontWeight.bold,
+                            letterSpacing: '0.2px',
+                          }}
                         >
                           {appliedSuggestion ? 'Applied' : 'Apply to selection'}
                         </Button>
-                        <Button variant="secondary" size="sm" icon={<Copy size={12} />}>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          shape="control"
+                          style={{
+                            height: '28px',
+                            paddingLeft: '9px',
+                            paddingRight: '9px',
+                            fontSize: tokens.typeScale.xs.fontSize,
+                            fontWeight: tokens.fontWeight.bold,
+                            letterSpacing: '0.2px',
+                          }}
+                        >
                           Copy
                         </Button>
                       </div>
@@ -731,49 +2068,144 @@ export function DocumentEditorPage() {
                   )}
                 </div>
               ))}
+              {isChatLoading && <LoadingState label="Reviewing with Folio AI..." />}
             </div>
 
             <form
-              onSubmit={handleSendChat}
+              onSubmit={(e) => {
+                void handleSendChat(e);
+              }}
               style={{
-                padding: tokens.spacing[3],
-                borderTop: `1px solid ${tokens.colors.border.default}`,
+                padding: `8px ${tokens.spacing[4]} ${tokens.spacing[4]}`,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: tokens.spacing[2],
               }}
             >
-              <span style={{ fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.muted }}>
-                {activeOutline} · Paragraph 1
-              </span>
-              {chatError && <ErrorState title="Empty prompt" description={chatError} />}
-              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+              {chatError && (
+                <div style={{ marginBottom: tokens.spacing[2] }}>
+                  <ErrorState title="AI Assistant error" description={chatError} />
+                </div>
+              )}
+              <div
+                style={{
+                  backgroundColor: tokens.colors.surface.white,
+                  borderTop: `1px solid ${tokens.colors.border.default}`,
+                  borderRight: `1px solid ${tokens.colors.border.default}`,
+                  borderLeft: `4px solid ${tokens.colors.brand.primary}`,
+                  borderTopLeftRadius: tokens.radius.card,
+                  borderTopRightRadius: tokens.radius.card,
+                  padding: '9px 13px 8px 16px',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  justifyContent: 'space-between',
+                  gap: tokens.spacing[2],
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1], minWidth: 0 }}>
+                  <span
+                    style={{
+                      fontSize: tokens.typeScale.xs.fontSize,
+                      lineHeight: tokens.typeScale.xs.lineHeight,
+                      fontWeight: tokens.fontWeight.bold,
+                      letterSpacing: '0.2px',
+                      color: tokens.colors.brand.primary,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {activeOutline} · Paragraph 1
+                  </span>
+                  <span
+                    style={{
+                      fontSize: tokens.typeScale.smRelaxed.fontSize,
+                      lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                      color: tokens.colors.text.secondary,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    "{ragParagraph}"
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Clear tagged passage"
+                  style={{
+                    width: '24px',
+                    height: '24px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: tokens.radius.control,
+                    border: 'none',
+                    backgroundColor: tokens.colors.border.transparent,
+                    color: tokens.colors.text.secondary,
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <div
+                style={{
+                  backgroundColor: tokens.colors.surface.white,
+                  border: `1px solid ${tokens.colors.border.default}`,
+                  borderBottomLeftRadius: tokens.radius.card,
+                  borderBottomRightRadius: tokens.radius.card,
+                  padding: '9px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: tokens.spacing[2],
+                }}
+              >
                 <input
                   type="text"
                   aria-label="Ask AI Assistant"
-                  placeholder="Ask about citations or revise..."
+                  placeholder="Message agent about the tagged passage..."
                   value={chatInput}
                   onChange={(e) => {
                     setChatInput(e.target.value);
                     if (chatError) setChatError(null);
                   }}
                   style={{
-                    flex: 1,
-                    minWidth: 0,
+                    width: '100%',
                     height: '32px',
-                    padding: `0 ${tokens.spacing[3]}`,
-                    borderRadius: tokens.radius.control,
-                    border: `1px solid ${tokens.colors.border.default}`,
+                    border: 'none',
+                    backgroundColor: tokens.colors.border.transparent,
+                    color: tokens.colors.text.primary,
                     fontFamily: tokens.fontFamily,
-                    fontSize: tokens.typeScale.xs.fontSize,
+                    fontSize: tokens.typeScale.smRelaxed.fontSize,
+                    lineHeight: tokens.typeScale.smRelaxed.lineHeight,
                     outline: 'none',
                   }}
                 />
-                <Button type="submit" variant="primary" size="sm" icon={<Send size={12} />}>
-                  Send
-                </Button>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span
+                    style={{
+                      fontSize: tokens.typeScale.smRelaxed.fontSize,
+                      lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                      color: tokens.colors.text.secondary,
+                    }}
+                  >
+                    Click any quote to tag
+                  </span>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    icon={<ArrowUp size={16} />}
+                    iconPosition="right"
+                  >
+                    Send
+                  </Button>
+                </div>
               </div>
             </form>
+              </>
+            )}
           </aside>
         )}
       </div>
@@ -829,6 +2261,127 @@ export function DocumentEditorPage() {
             >
               Close
             </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={isCiteModalOpen}
+        title="Insert citation from Mendeley library"
+        onClose={() => {
+          setIsCiteModalOpen(false);
+          setCiteModalSearch('');
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+          <SearchInput
+            aria-label="Search Mendeley library"
+            placeholder="Search by paper title, author, journal, or DOI..."
+            value={citeModalSearch}
+            onChange={(e) => {
+              setCiteModalSearch(e.target.value);
+            }}
+            width="100%"
+          />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
+            {PAPER_ORDER.filter((id) => {
+              const paper = INSPECTOR_PAPERS[id];
+              const q = citeModalSearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                paper.title.toLowerCase().includes(q) ||
+                paper.meta.toLowerCase().includes(q) ||
+                paper.doi.toLowerCase().includes(q)
+              );
+            }).map((id) => {
+              const paper = INSPECTOR_PAPERS[id];
+              return (
+                <div
+                  key={id}
+                  style={{
+                    padding: tokens.spacing[3],
+                    borderRadius: tokens.radius.card,
+                    border: `1px solid ${tokens.colors.border.default}`,
+                    backgroundColor: tokens.colors.surface.subtle,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: tokens.spacing[3],
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                    <span
+                      style={{
+                        fontFamily: tokens.fontFamily,
+                        fontSize: tokens.typeScale.base.fontSize,
+                        fontWeight: tokens.fontWeight.bold,
+                        color: tokens.colors.text.primary,
+                      }}
+                    >
+                      {paper.title}
+                    </span>
+                    <span
+                      style={{
+                        fontFamily: tokens.fontFamily,
+                        fontSize: tokens.typeScale.xs.fontSize,
+                        color: tokens.colors.text.secondary,
+                      }}
+                    >
+                      {paper.meta}
+                    </span>
+                  </div>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      setActiveCiteId(id);
+                      setRightTab('citations');
+                      setCiteSubTab('selected');
+                      setIsAiOpen(true);
+                      setIsCiteModalOpen(false);
+                    }}
+                  >
+                    Insert citation
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingTop: tokens.spacing[2],
+              borderTop: `1px solid ${tokens.colors.border.default}`,
+            }}
+          >
+            <span style={{ fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.secondary }}>
+              Formatting as {file.style}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setIsCiteModalOpen(false);
+                void navigate(citationTablePath(file.id));
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: tokens.spacing[1],
+                border: 'none',
+                padding: 0,
+                backgroundColor: tokens.colors.border.transparent,
+                color: tokens.colors.brand.primary,
+                fontFamily: tokens.fontFamily,
+                fontSize: tokens.typeScale.xs.fontSize,
+                fontWeight: tokens.fontWeight.bold,
+                cursor: 'pointer',
+              }}
+            >
+              <span>Open full Citation Table</span>
+              <ArrowRight size={14} />
+            </button>
           </div>
         </div>
       </Modal>

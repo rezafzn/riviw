@@ -1,17 +1,34 @@
 export { tokens, type Tokens } from './tokens';
-export { ROUTES, editorPath, citationTablePath } from './shell';
+export { ROUTES, citationTablePath, downloadTextFile, editorPath } from './shell';
 export {
   FolioStoreProvider,
   useFolioStore,
   type CitationGroup,
   type CitationStyle,
   type CitedSnippet,
+  type FolioSettings,
   type IndexTier,
   type ManuscriptFile,
+  type MendeleySyncStatus,
   type ProjectFolder,
   type PublicationType,
   type SavedCitation,
 } from './store';
+export {
+  auditCitation,
+  synthesizeWorkspace,
+  type AuditCitationInput,
+  type AuditCitationResult,
+  type SynthesizeWorkspaceInput,
+  type SynthesizeWorkspaceResult,
+} from './integrations/ai';
+export {
+  exchangeMendeleyCode,
+  fetchMendeleyDocuments,
+  getMendeleyAuthUrl,
+  getStoredMendeleyToken,
+  setStoredMendeleyToken,
+} from './integrations/mendeley';
 export {
   Badge,
   Button,
