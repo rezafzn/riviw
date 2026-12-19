@@ -21,7 +21,12 @@ import {
   Library,
   Link2,
   ListOrdered,
+  Maximize2,
   MessageSquarePlus,
+  Minimize2,
+  Minus,
+  PanelLeft,
+  PanelRight,
   Plus,
   Quote,
   Redo2,
@@ -48,15 +53,25 @@ import {
   Modal,
   PillToggle,
   ROUTES,
+  ResizeHandle,
   SearchInput,
   auditCitation,
   citationTablePath,
+  countManuscriptWords,
+  downloadTextFile,
+  extractTypstCitations,
+  getTypstSectionBody,
+  parseTypstSections,
   tokens,
+  upsertTypstSection,
   useFolioStore,
+  usePersistedBoolean,
+  usePersistedNumber,
 } from '../../platform';
 import { compileTypstToPdf, compileTypstToSvg } from './typstCompiler';
 
 type EditorMode = 'document' | 'typst';
+type TypstLayoutMode = 'split' | 'code' | 'preview';
 type RibbonTab = 'Home' | 'Insert' | 'Format' | 'Citations' | 'Review';
 type RightSidebarTab = 'citations' | 'assistant';
 type CiteSubTab = 'selected' | 'library';
@@ -196,6 +211,20 @@ const OUTLINE_ITEMS = [
   'References',
 ];
 
+const OUTLINE_DEFAULT_WIDTH = 240;
+const OUTLINE_MIN_WIDTH = 160;
+const OUTLINE_MAX_WIDTH = 400;
+const INSPECTOR_DEFAULT_WIDTH = 380;
+const INSPECTOR_MIN_WIDTH = 280;
+const INSPECTOR_MAX_WIDTH = 640;
+const ZOOM_MIN = 80;
+const ZOOM_MAX = 140;
+const ZOOM_STEP = 10;
+
+function outlineSectionId(item: string): string {
+  return `section-${item.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+}
+
 const INITIAL_MESSAGES: ChatMessage[] = [
   {
     id: 'm1',
@@ -214,13 +243,30 @@ const INITIAL_MESSAGES: ChatMessage[] = [
 export function DocumentEditorPage() {
   const { docId } = useParams<{ docId: string }>();
   const navigate = useNavigate();
-  const { files, updateDocumentContent, mendeleySyncStatus, syncMendeleyLibrary } = useFolioStore();
+  const { files, citations, updateDocumentContent, mendeleySyncStatus, syncMendeleyLibrary } = useFolioStore();
   const file = files.find((f) => f.id === docId) ?? files[0];
 
   const [mode, setMode] = useState<EditorMode>('document');
+  const [typstLayout, setTypstLayout] = useState<TypstLayoutMode>('split');
+  const [typstSplitPercent, setTypstSplitPercent] = usePersistedNumber('folio:ui:typstSplitPercent', 50, 30, 70);
   const [activeTab, setActiveTab] = useState<RibbonTab>('Home');
   const [activeOutline, setActiveOutline] = useState<string>('2.1 Retrieval-Augmented Generation');
-  const [isAiOpen, setIsAiOpen] = useState(true);
+  const [isOutlineOpen, setIsOutlineOpen] = usePersistedBoolean('folio:ui:outlineOpen', true);
+  const [outlineWidth, setOutlineWidth] = usePersistedNumber(
+    'folio:ui:outlineWidth',
+    OUTLINE_DEFAULT_WIDTH,
+    OUTLINE_MIN_WIDTH,
+    OUTLINE_MAX_WIDTH,
+  );
+  const [isAiOpen, setIsAiOpen] = usePersistedBoolean('folio:ui:inspectorOpen', true);
+  const [inspectorWidth, setInspectorWidth] = usePersistedNumber(
+    'folio:ui:inspectorWidth',
+    INSPECTOR_DEFAULT_WIDTH,
+    INSPECTOR_MIN_WIDTH,
+    INSPECTOR_MAX_WIDTH,
+  );
+  const [docZoom, setDocZoom] = usePersistedNumber('folio:ui:docZoom', 100, ZOOM_MIN, ZOOM_MAX);
+  const [hasTaggedPassage, setHasTaggedPassage] = useState(true);
   const [rightTab, setRightTab] = useState<RightSidebarTab>('assistant');
   const [citeSubTab, setCiteSubTab] = useState<CiteSubTab>('selected');
   const [citationStyleKey, setCitationStyleKey] = useState<CitationStyleKey>('apa7');
@@ -232,6 +278,7 @@ export function DocumentEditorPage() {
   const [suppressAuthor, setSuppressAuthor] = useState(false);
   const [paraphrasedIds, setParaphrasedIds] = useState<Partial<Record<CiteKey, boolean>>>({});
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [typstZoom, setTypstZoom] = useState<'fit' | '100%'>('fit');
   const [isCiteModalOpen, setIsCiteModalOpen] = useState(false);
   const [citeModalSearch, setCiteModalSearch] = useState('');
   const [pageSize, setPageSize] = useState<'us-letter' | 'a4' | 'ieee'>('us-letter');
@@ -245,11 +292,19 @@ export function DocumentEditorPage() {
   const [ragParagraph, setRagParagraph] = useState(
     'RAG models combine a pre-trained parametric seq2seq memory with a non-parametric dense vector index of Wikipedia, accessed through a neural retriever to condition every generated token (Lewis et al., 2020).',
   );
-  const [appliedSuggestion, setAppliedSuggestion] = useState(false);
+  const [appliedSuggestionIds, setAppliedSuggestionIds] = useState<Partial<Record<string, boolean>>>({});
+  const [copiedSuggestionId, setCopiedSuggestionId] = useState<string | null>(null);
+  const typstGridRef = useRef<HTMLDivElement | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [chatInput, setChatInput] = useState('');
   const [chatError, setChatError] = useState<string | null>(null);
   const [isChatLoading, setIsChatLoading] = useState(false);
+  const [isEntailmentLoading, setIsEntailmentLoading] = useState(false);
+  const [entailmentError, setEntailmentError] = useState<string | null>(null);
+  const [entailmentVerdict, setEntailmentVerdict] = useState<{
+    verdict?: 'supported' | 'partial' | 'unsupported';
+    reply: string;
+  } | null>(null);
   const [typstSvg, setTypstSvg] = useState<string>('');
   const [typstStatus, setTypstStatus] = useState<'idle' | 'compiling' | 'ready' | 'error'>('idle');
   const [typstError, setTypstError] = useState<string | null>(null);
@@ -264,6 +319,43 @@ export function DocumentEditorPage() {
     paraphraseTone === 'concise' ? activePaper.paraphraseConcise : activePaper.paraphraseSynthesis;
 
   const typstSource = file?.typstSource ?? '';
+  const parsedTypst = parseTypstSections(typstSource);
+  const dynamicTypstSections = parsedTypst.sections.filter((section) => {
+    const normalized = section.heading.trim().toLowerCase();
+    return (
+      section.level >= 2 &&
+      normalized !== 'abstract' &&
+      !OUTLINE_ITEMS.some((item) => item.trim().toLowerCase() === normalized)
+    );
+  });
+  const outlineEntries = [
+    ...OUTLINE_ITEMS.map((item) => ({
+      label: item,
+      isSub: item.startsWith('2.1') || item.startsWith('2.2'),
+    })),
+    ...dynamicTypstSections.map((section) => ({
+      label: section.heading,
+      isSub: section.level >= 3,
+    })),
+  ];
+  const isFocusMode = !isOutlineOpen && !isAiOpen;
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          setIsAiOpen((prev) => !prev);
+        } else {
+          setIsOutlineOpen((prev) => !prev);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [setIsAiOpen, setIsOutlineOpen]);
 
   useEffect(() => {
     if (mode !== 'typst' || !typstSource.trim()) {
@@ -351,6 +443,33 @@ export function DocumentEditorPage() {
     }
   };
 
+  const handleVerifyEntailment = async () => {
+    setIsEntailmentLoading(true);
+    setEntailmentError(null);
+    try {
+      const result = await auditCitation({
+        instruction: 'Verify whether the claim is entailed by the cited passage.',
+        mode: 'entailment',
+        sectionTitle: activeOutline,
+        claimText: ragParagraph,
+        citation: {
+          title: activePaper.title,
+          authors: activePaper.shortMeta,
+          year: 2020,
+          quote: activePaper.excerptHighlight,
+        },
+      });
+      setEntailmentVerdict({
+        ...(result.verdict !== undefined ? { verdict: result.verdict } : {}),
+        reply: result.reply,
+      });
+    } catch (err) {
+      setEntailmentError(err instanceof Error ? err.message : 'Entailment check failed.');
+    } finally {
+      setIsEntailmentLoading(false);
+    }
+  };
+
   const handleExportTypstPdf = async () => {
     setIsExportingPdf(true);
     setTypstError(null);
@@ -420,6 +539,31 @@ export function DocumentEditorPage() {
           >
             <BookOpen size={18} />
           </Link>
+          <button
+            type="button"
+            aria-label={isOutlineOpen ? 'Hide outline sidebar' : 'Show outline sidebar'}
+            aria-pressed={isOutlineOpen}
+            title={isOutlineOpen ? 'Hide outline (Ctrl+\\)' : 'Show outline (Ctrl+\\)'}
+            className="folio-icon-btn"
+            onClick={() => {
+              setIsOutlineOpen((prev) => !prev);
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '30px',
+              height: '30px',
+              borderRadius: tokens.radius.control,
+              border: `1px solid ${isOutlineOpen ? tokens.colors.border.default : tokens.colors.border.transparent}`,
+              backgroundColor: isOutlineOpen ? tokens.colors.surface.white : tokens.colors.border.transparent,
+              color: isOutlineOpen ? tokens.colors.brand.primary : tokens.colors.text.secondary,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <PanelLeft size={16} />
+          </button>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spacing[3] }}>
             <span
               style={{
@@ -467,6 +611,67 @@ export function DocumentEditorPage() {
               { value: 'typst', label: 'Typst', icon: <Code2 size={15} /> },
             ]}
           />
+
+          <div
+            role="group"
+            aria-label="Workspace panel controls"
+            style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}
+          >
+            <button
+              type="button"
+              aria-label={isFocusMode ? 'Exit focus mode' : 'Enter focus mode'}
+              aria-pressed={isFocusMode}
+              title={isFocusMode ? 'Show sidebars' : 'Focus mode (hide sidebars)'}
+              className="folio-icon-btn"
+              onClick={() => {
+                if (isFocusMode) {
+                  setIsOutlineOpen(true);
+                  setIsAiOpen(true);
+                } else {
+                  setIsOutlineOpen(false);
+                  setIsAiOpen(false);
+                }
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: '30px',
+                height: '30px',
+                borderRadius: tokens.radius.control,
+                border: `1px solid ${isFocusMode ? tokens.colors.brand.primary : tokens.colors.border.default}`,
+                backgroundColor: isFocusMode ? tokens.colors.surface.mint : tokens.colors.surface.white,
+                color: isFocusMode ? tokens.colors.brand.primary : tokens.colors.text.secondary,
+                cursor: 'pointer',
+              }}
+            >
+              {isFocusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            </button>
+            <button
+              type="button"
+              aria-label={isAiOpen ? 'Hide right sidebar' : 'Show right sidebar'}
+              aria-pressed={isAiOpen}
+              title={isAiOpen ? 'Hide inspector (Ctrl+Shift+\\)' : 'Show inspector (Ctrl+Shift+\\)'}
+              className="folio-icon-btn"
+              onClick={() => {
+                setIsAiOpen((prev) => !prev);
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: '30px',
+                height: '30px',
+                borderRadius: tokens.radius.control,
+                border: `1px solid ${isAiOpen ? tokens.colors.border.default : tokens.colors.border.transparent}`,
+                backgroundColor: isAiOpen ? tokens.colors.surface.white : tokens.colors.border.transparent,
+                color: isAiOpen ? tokens.colors.brand.primary : tokens.colors.text.secondary,
+                cursor: 'pointer',
+              }}
+            >
+              <PanelRight size={16} />
+            </button>
+          </div>
 
           <Button
             variant="secondary"
@@ -916,11 +1121,16 @@ export function DocumentEditorPage() {
         )}
 
         <Button
-          variant={isAiOpen ? 'primary' : 'secondary'}
+          variant={isAiOpen && rightTab === 'assistant' ? 'primary' : 'secondary'}
           size="sm"
           icon={<Sparkles size={14} />}
           onClick={() => {
-            setIsAiOpen((prev) => !prev);
+            if (isAiOpen && rightTab === 'assistant') {
+              setIsAiOpen(false);
+            } else {
+              setIsAiOpen(true);
+              setRightTab('assistant');
+            }
           }}
         >
           AI Assistant
@@ -935,77 +1145,121 @@ export function DocumentEditorPage() {
           overflow: 'hidden',
         }}
       >
-        <aside
-          aria-label="Document outline"
-          style={{
-            width: '240px',
-            flexShrink: 0,
-            overflowY: 'auto',
-            padding: `${tokens.spacing[4]} 13px ${tokens.spacing[4]} ${tokens.spacing[3]}`,
-            backgroundColor: tokens.colors.surface.subtle,
-            borderRight: `1px solid ${tokens.colors.border.default}`,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: tokens.spacing[3],
-            boxSizing: 'border-box',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: `0 ${tokens.spacing[2]}` }}>
-            <span
+        {isOutlineOpen && (
+          <>
+            <aside
+              aria-label="Document outline"
               style={{
-                fontFamily: tokens.fontFamily,
-                fontSize: tokens.typeScale.sm.fontSize,
-                lineHeight: tokens.typeScale.sm.lineHeight,
-                fontWeight: tokens.fontWeight.regular,
-                color: tokens.colors.text.secondary,
-                letterSpacing: '0.65px',
+                width: `${String(outlineWidth)}px`,
+                flexShrink: 0,
+                overflowY: 'auto',
+                padding: `${tokens.spacing[4]} 13px ${tokens.spacing[4]} ${tokens.spacing[3]}`,
+                backgroundColor: tokens.colors.surface.subtle,
+                borderRight: `1px solid ${tokens.colors.border.default}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: tokens.spacing[3],
+                boxSizing: 'border-box',
               }}
             >
-              OUTLINE
-            </span>
-            <span
-              style={{
-                fontFamily: tokens.fontFamily,
-                fontSize: tokens.typeScale.xs.fontSize,
-                lineHeight: tokens.typeScale.xs.lineHeight,
-                color: tokens.colors.text.secondary,
-              }}
-            >
-              6 sections
-            </span>
-          </div>
-
-          <nav style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
-            {OUTLINE_ITEMS.map((item) => {
-              const active = activeOutline === item;
-              const isSub = item.startsWith('2.1') || item.startsWith('2.2');
-              return (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() => {
-                    setActiveOutline(item);
-                  }}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: `0 ${tokens.spacing[2]}` }}>
+                <span
                   style={{
-                    textAlign: 'left',
-                    padding: `${tokens.spacing[1]} ${tokens.spacing[2]} ${tokens.spacing[1]} ${isSub ? tokens.spacing[4] : tokens.spacing[2]}`,
-                    borderRadius: tokens.radius.control,
-                    border: 'none',
-                    backgroundColor: active ? tokens.colors.surface.mint : tokens.colors.border.transparent,
-                    color: active ? tokens.colors.brand.inkOnMint : tokens.colors.text.secondary,
                     fontFamily: tokens.fontFamily,
-                    fontSize: isSub ? tokens.typeScale.sm.fontSize : tokens.typeScale.base.fontSize,
-                    lineHeight: isSub ? tokens.typeScale.sm.lineHeight : tokens.typeScale.baseRelaxed.lineHeight,
+                    fontSize: tokens.typeScale.sm.fontSize,
+                    lineHeight: tokens.typeScale.sm.lineHeight,
                     fontWeight: tokens.fontWeight.regular,
-                    cursor: 'pointer',
+                    color: tokens.colors.text.secondary,
+                    letterSpacing: '0.65px',
                   }}
                 >
-                  {item}
-                </button>
-              );
-            })}
-          </nav>
-        </aside>
+                  OUTLINE
+                </span>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  <span
+                    style={{
+                      fontFamily: tokens.fontFamily,
+                      fontSize: tokens.typeScale.xs.fontSize,
+                      lineHeight: tokens.typeScale.xs.lineHeight,
+                      color: tokens.colors.text.secondary,
+                    }}
+                  >
+                    {outlineEntries.length} sections
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Close outline"
+                    title="Hide outline"
+                    className="folio-icon-btn"
+                    onClick={() => {
+                      setIsOutlineOpen(false);
+                    }}
+                    style={{
+                      width: '22px',
+                      height: '22px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderRadius: tokens.radius.control,
+                      border: 'none',
+                      backgroundColor: tokens.colors.border.transparent,
+                      color: tokens.colors.text.secondary,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <nav style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
+                {outlineEntries.map(({ label: item, isSub }) => {
+                  const active = activeOutline === item;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      className="folio-nav-item"
+                      onClick={() => {
+                        setActiveOutline(item);
+                        const el = document.getElementById(outlineSectionId(item));
+                        if (el && typeof el.scrollIntoView === 'function') {
+                          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }
+                      }}
+                      style={{
+                        textAlign: 'left',
+                        padding: `${tokens.spacing[1]} ${tokens.spacing[2]} ${tokens.spacing[1]} ${isSub ? tokens.spacing[4] : tokens.spacing[2]}`,
+                        borderRadius: tokens.radius.control,
+                        border: 'none',
+                        backgroundColor: active ? tokens.colors.surface.mint : tokens.colors.border.transparent,
+                        color: active ? tokens.colors.brand.inkOnMint : tokens.colors.text.secondary,
+                        fontFamily: tokens.fontFamily,
+                        fontSize: isSub ? tokens.typeScale.sm.fontSize : tokens.typeScale.base.fontSize,
+                        lineHeight: isSub ? tokens.typeScale.sm.lineHeight : tokens.typeScale.baseRelaxed.lineHeight,
+                        fontWeight: tokens.fontWeight.regular,
+                        cursor: 'pointer',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {item}
+                    </button>
+                  );
+                })}
+              </nav>
+            </aside>
+            <ResizeHandle
+              ariaLabel="Resize outline sidebar"
+              value={outlineWidth}
+              min={OUTLINE_MIN_WIDTH}
+              max={OUTLINE_MAX_WIDTH}
+              defaultValue={OUTLINE_DEFAULT_WIDTH}
+              onChange={setOutlineWidth}
+            />
+          </>
+        )}
 
         <main
           aria-label="Manuscript canvas"
@@ -1013,28 +1267,50 @@ export function DocumentEditorPage() {
             flex: 1,
             minWidth: 0,
             overflowY: 'auto',
-            padding: tokens.spacing[8],
+            padding: tokens.spacing[6],
             backgroundColor: tokens.colors.surface.white,
             display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'flex-start',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: tokens.spacing[4],
           }}
         >
           {mode === 'typst' ? (
             <div
               style={{
                 width: '100%',
-                maxWidth: '1080px',
+                maxWidth: '1280px',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: tokens.spacing[3],
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing[3] }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing[3] }}>
                 <span style={{ fontSize: tokens.typeScale.xs.fontSize, fontWeight: tokens.fontWeight.bold, color: tokens.colors.text.secondary }}>
                   Typst Source &amp; Live WASM Preview
                 </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  <PillToggle
+                    ariaLabel="Typst layout mode"
+                    value={typstLayout}
+                    onChange={setTypstLayout}
+                    options={[
+                      { value: 'split', label: 'Split' },
+                      { value: 'code', label: 'Code' },
+                      { value: 'preview', label: 'Preview' },
+                    ]}
+                  />
+                  {typstLayout !== 'code' && (
+                    <PillToggle
+                      ariaLabel="Typst preview zoom"
+                      value={typstZoom}
+                      onChange={setTypstZoom}
+                      options={[
+                        { value: 'fit', label: 'Fit' },
+                        { value: '100%', label: '100%' },
+                      ]}
+                    />
+                  )}
                   <Badge variant={typstStatus === 'error' ? 'risk' : 'mint'}>
                     {typstStatus === 'compiling'
                       ? 'Compiling...'
@@ -1058,67 +1334,196 @@ export function DocumentEditorPage() {
                 </div>
               </div>
               <div
+                ref={typstGridRef}
                 style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
-                  gap: tokens.spacing[4],
+                  display: typstLayout === 'split' ? 'flex' : 'block',
                   alignItems: 'stretch',
+                  gap: typstLayout === 'split' ? tokens.spacing[2] : 0,
+                  width: '100%',
                 }}
               >
-                <textarea
-                  aria-label="Typst source editor"
-                  value={file.typstSource}
-                  onChange={(e) => {
-                    updateDocumentContent(file.id, { typstSource: e.target.value });
-                  }}
-                  style={{
-                    width: '100%',
-                    minHeight: '560px',
-                    padding: tokens.spacing[6],
-                    borderRadius: tokens.radius.none,
-                    border: `1px solid ${tokens.colors.border.default}`,
-                    backgroundColor: tokens.colors.surface.white,
-                    color: tokens.colors.text.primary,
-                    fontFamily: tokens.fontFamily,
-                    fontSize: tokens.typeScale.smRelaxed.fontSize,
-                    lineHeight: tokens.typeScale.baseRelaxed.lineHeight,
-                    resize: 'vertical',
-                    outline: 'none',
-                    boxSizing: 'border-box',
-                  }}
-                />
-                <div
-                  aria-label="Typst compiled preview"
-                  style={{
-                    minHeight: '560px',
-                    padding: tokens.spacing[4],
-                    borderRadius: tokens.radius.none,
-                    border: `1px solid ${tokens.colors.border.default}`,
-                    backgroundColor: tokens.colors.surface.subtle,
-                    overflow: 'auto',
-                    boxSizing: 'border-box',
-                  }}
-                >
-                  {typstStatus === 'compiling' && !typstSvg && (
-                    <LoadingState label="Compiling Typst preview..." />
-                  )}
-                  {typstError && (
-                    <ErrorState title="Typst compilation error" description={typstError} />
-                  )}
-                  {typstSvg && (
-                    <div
-                      dangerouslySetInnerHTML={{ __html: typstSvg }}
-                      style={{
-                        backgroundColor: tokens.colors.surface.white,
-                        border: `1px solid ${tokens.colors.border.default}`,
-                        padding: tokens.spacing[4],
-                      }}
-                    />
-                  )}
-                </div>
+                {typstLayout !== 'preview' && (
+                  <textarea
+                    aria-label="Typst source editor"
+                    value={file.typstSource}
+                    onChange={(e) => {
+                      const nextTypst = e.target.value;
+                      const parsedAbstract = getTypstSectionBody(nextTypst, 'Abstract');
+                      const citedKeys = extractTypstCitations(nextTypst);
+                      updateDocumentContent(file.id, {
+                        typstSource: nextTypst,
+                        wordCount: countManuscriptWords(nextTypst),
+                        citationsCount: citedKeys.length,
+                        ...(parsedAbstract !== null ? { abstract: parsedAbstract } : {}),
+                      });
+                    }}
+                    style={{
+                      width: typstLayout === 'split' ? `${String(typstSplitPercent)}%` : '100%',
+                      flexShrink: typstLayout === 'split' ? 0 : 1,
+                      minWidth: 0,
+                      minHeight: '560px',
+                      padding: tokens.spacing[5],
+                      borderRadius: tokens.radius.none,
+                      border: `1px solid ${tokens.colors.border.default}`,
+                      backgroundColor: tokens.colors.surface.white,
+                      color: tokens.colors.text.primary,
+                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                      fontSize: tokens.typeScale.smRelaxed.fontSize,
+                      lineHeight: tokens.typeScale.baseRelaxed.lineHeight,
+                      resize: 'none',
+                      outline: 'none',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                )}
+                {typstLayout === 'split' && (
+                  <ResizeHandle
+                    ariaLabel="Resize Typst split view"
+                    value={typstSplitPercent}
+                    min={30}
+                    max={70}
+                    defaultValue={50}
+                    step={5}
+                    onChange={setTypstSplitPercent}
+                  />
+                )}
+                {typstLayout !== 'code' && (
+                  <div
+                    aria-label="Typst compiled preview"
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      minHeight: '560px',
+                      padding: tokens.spacing[4],
+                      borderRadius: tokens.radius.none,
+                      border: `1px solid ${tokens.colors.border.default}`,
+                      backgroundColor: tokens.colors.surface.subtle,
+                      overflow: 'auto',
+                      boxSizing: 'border-box',
+                    }}
+                  >
+                    {typstStatus === 'compiling' && !typstSvg && (
+                      <LoadingState label="Compiling Typst preview..." />
+                    )}
+                    {typstError && (
+                      <ErrorState title="Typst compilation error" description={typstError} />
+                    )}
+                    {typstSvg && (
+                      <div
+                        className={typstZoom === 'fit' ? 'typst-preview-svg' : undefined}
+                        dangerouslySetInnerHTML={{ __html: typstSvg }}
+                        style={{
+                          backgroundColor: tokens.colors.surface.white,
+                          border: `1px solid ${tokens.colors.border.default}`,
+                          padding: tokens.spacing[3],
+                          width: typstZoom === '100%' ? 'max-content' : '100%',
+                          boxSizing: 'border-box',
+                        }}
+                      />
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           ) : (
+            <>
+              <div
+                style={{
+                  width: '100%',
+                  maxWidth: pageSize === 'a4' ? '660px' : '680px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'flex-end',
+                  gap: tokens.spacing[2],
+                }}
+              >
+                <div
+                  role="group"
+                  aria-label="Document zoom controls"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '2px',
+                    padding: '2px',
+                    borderRadius: tokens.radius.pill,
+                    border: `1px solid ${tokens.colors.border.default}`,
+                    backgroundColor: tokens.colors.surface.subtle,
+                  }}
+                >
+                  <button
+                    type="button"
+                    aria-label="Zoom out"
+                    disabled={docZoom <= ZOOM_MIN}
+                    className="folio-icon-btn"
+                    onClick={() => {
+                      setDocZoom(docZoom - ZOOM_STEP);
+                    }}
+                    style={{
+                      width: '26px',
+                      height: '24px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderRadius: tokens.radius.pill,
+                      border: 'none',
+                      backgroundColor: tokens.colors.border.transparent,
+                      color: tokens.colors.text.secondary,
+                      cursor: docZoom <= ZOOM_MIN ? 'not-allowed' : 'pointer',
+                      opacity: docZoom <= ZOOM_MIN ? 0.5 : 1,
+                    }}
+                  >
+                    <Minus size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Reset zoom to 100%"
+                    title="Reset zoom to 100%"
+                    className="folio-icon-btn"
+                    onClick={() => {
+                      setDocZoom(100);
+                    }}
+                    style={{
+                      minWidth: '46px',
+                      height: '24px',
+                      padding: `0 ${tokens.spacing[1]}`,
+                      borderRadius: tokens.radius.pill,
+                      border: 'none',
+                      backgroundColor: tokens.colors.border.transparent,
+                      color: tokens.colors.text.primary,
+                      fontFamily: tokens.fontFamily,
+                      fontSize: tokens.typeScale.xs.fontSize,
+                      fontVariantNumeric: 'tabular-nums',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {docZoom}%
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Zoom in"
+                    disabled={docZoom >= ZOOM_MAX}
+                    className="folio-icon-btn"
+                    onClick={() => {
+                      setDocZoom(docZoom + ZOOM_STEP);
+                    }}
+                    style={{
+                      width: '26px',
+                      height: '24px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderRadius: tokens.radius.pill,
+                      border: 'none',
+                      backgroundColor: tokens.colors.border.transparent,
+                      color: tokens.colors.text.secondary,
+                      cursor: docZoom >= ZOOM_MAX ? 'not-allowed' : 'pointer',
+                      opacity: docZoom >= ZOOM_MAX ? 0.5 : 1,
+                    }}
+                  >
+                    <Plus size={14} />
+                  </button>
+                </div>
+              </div>
             <article
               aria-label="Document sheet"
               style={{
@@ -1141,6 +1546,9 @@ export function DocumentEditorPage() {
                 columnCount: pageColumns === '2' ? 2 : 1,
                 lineHeight: lineSpacing,
                 boxSizing: 'border-box',
+                transform: docZoom === 100 ? undefined : `scale(${String(docZoom / 100)})`,
+                transformOrigin: 'top center',
+                transition: `transform ${tokens.motion.fast}`,
               }}
             >
               <div
@@ -1178,29 +1586,65 @@ export function DocumentEditorPage() {
                 </p>
               </div>
 
-              <section style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
+              <section id={outlineSectionId('Abstract')} style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
                 <h2 style={{ margin: 0, fontSize: tokens.typeScale.h2.fontSize, lineHeight: tokens.typeScale.h2.lineHeight, letterSpacing: '-0.2px', fontWeight: tokens.fontWeight.bold }}>
                   Abstract
                 </h2>
-                <p style={{ margin: 0, fontSize: tokens.typeScale.lg.fontSize, lineHeight: '28px', color: tokens.colors.text.primary }}>
-                  {file.abstract}
-                </p>
+                <textarea
+                  aria-label="Document abstract"
+                  value={file.abstract}
+                  onChange={(e) => {
+                    const nextAbstract = e.target.value;
+                    const nextTypst = upsertTypstSection(file.typstSource, 'Abstract', nextAbstract);
+                    updateDocumentContent(file.id, {
+                      abstract: nextAbstract,
+                      typstSource: nextTypst,
+                      wordCount: countManuscriptWords(nextTypst),
+                      citationsCount: extractTypstCitations(nextTypst).length,
+                    });
+                  }}
+                  rows={5}
+                  style={{
+                    width: '100%',
+                    padding: 0,
+                    borderRadius: tokens.radius.control,
+                    border: `1px solid ${tokens.colors.border.transparent}`,
+                    backgroundColor: tokens.colors.border.transparent,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.lg.fontSize,
+                    lineHeight: '28px',
+                    color: tokens.colors.text.primary,
+                    resize: 'none',
+                    overflow: 'hidden',
+                    outline: 'none',
+                    boxSizing: 'border-box',
+                  }}
+                />
               </section>
 
-              <section style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
+              <section id={outlineSectionId('1. Introduction')} style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
                 <h2 style={{ margin: 0, fontSize: tokens.typeScale.h2.fontSize, lineHeight: tokens.typeScale.h2.lineHeight, letterSpacing: '-0.2px', fontWeight: tokens.fontWeight.bold }}>
                   1. Introduction
                 </h2>
                 <p style={{ margin: 0, fontSize: tokens.typeScale.lg.fontSize, lineHeight: '28px', color: tokens.colors.text.primary }}>
                   Emergency department triage requires rapid synthesis of evolving clinical guidelines alongside patient-specific vitals.{' '}
-                  <button
-                    type="button"
+                  <span
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       setSelectedCitation('Vaswani et al. (2017)');
+                      setActiveCiteId('vaswani2017');
+                      setHasTaggedPassage(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedCitation('Vaswani et al. (2017)');
+                        setActiveCiteId('vaswani2017');
+                      }
                     }}
                     style={{
                       display: 'inline',
-                      border: 'none',
                       borderBottom: `2px solid ${tokens.colors.border.brandSecondary}`,
                       padding: '1px 2px',
                       borderRadius: tokens.radius.highlight,
@@ -1209,21 +1653,23 @@ export function DocumentEditorPage() {
                       fontFamily: tokens.fontFamily,
                       fontSize: tokens.typeScale.lg.fontSize,
                       lineHeight: '28px',
-                      textAlign: 'left',
                       cursor: 'pointer',
                     }}
                   >
-                    Self-attention mechanisms allow transformer architectures to model long-range dependencies across heterogeneous clinical notes without recurrent bottlenecks (Vaswani et al., 2017)
-                  </button>
+                    Self-attention mechanisms allow transformer architectures to model long-range dependencies across heterogeneous clinical notes without recurrent bottlenecks {STYLE_FORMATS[citationStyleKey].vaswani2017}
+                  </span>
                   .
                 </p>
               </section>
 
-              <section style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
+              <section id={outlineSectionId('2. Related Work')} style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+                <h2 style={{ margin: 0, fontSize: tokens.typeScale.h2.fontSize, lineHeight: tokens.typeScale.h2.lineHeight, letterSpacing: '-0.2px', fontWeight: tokens.fontWeight.bold }}>
+                  2. Related Work
+                </h2>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <h2 style={{ margin: 0, fontSize: tokens.typeScale.xl.fontSize, lineHeight: tokens.typeScale.xl.lineHeight, letterSpacing: '-0.1px', fontWeight: tokens.fontWeight.bold }}>
+                  <h3 id={outlineSectionId('2.1 Retrieval-Augmented Generation')} style={{ margin: 0, fontSize: tokens.typeScale.xl.fontSize, lineHeight: tokens.typeScale.xl.lineHeight, letterSpacing: '-0.1px', fontWeight: tokens.fontWeight.bold }}>
                     2.1 Retrieval-Augmented Generation
-                  </h2>
+                  </h3>
                   <Badge variant="mint" style={{ fontWeight: tokens.fontWeight.bold, letterSpacing: '0.2px' }}>
                     <Sparkles size={14} />
                     <span>Scoped to AI Assistant</span>
@@ -1231,16 +1677,25 @@ export function DocumentEditorPage() {
                 </div>
                 <p style={{ margin: 0, fontSize: tokens.typeScale.lg.fontSize, lineHeight: '28px', color: tokens.colors.text.primary }}>
                   Grounding generation in external corpora mitigates factual drift.{' '}
-                  <button
-                    type="button"
+                  <span
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       setSelectedCitation('Lewis et al. (2020)');
                       setActiveCiteId('lewis2020');
                       setCiteSubTab('selected');
+                      setHasTaggedPassage(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedCitation('Lewis et al. (2020)');
+                        setActiveCiteId('lewis2020');
+                        setCiteSubTab('selected');
+                      }
                     }}
                     style={{
                       display: 'inline',
-                      border: 'none',
                       borderBottom: `2px solid ${paraphrasedIds.lewis2020 ? tokens.colors.border.brandSecondary : tokens.colors.border.risk}`,
                       padding: '1px 2px',
                       borderRadius: tokens.radius.highlight,
@@ -1249,23 +1704,31 @@ export function DocumentEditorPage() {
                       fontFamily: tokens.fontFamily,
                       fontSize: tokens.typeScale.lg.fontSize,
                       lineHeight: '28px',
-                      textAlign: 'left',
                       cursor: 'pointer',
                     }}
                   >
                     {ragParagraph}
-                  </button>{' '}
+                  </span>{' '}
                   Subsequent work demonstrated that scaling context windows alone does not eliminate attribution errors when retrieved passages conflict with prior weights{' '}
-                  <button
-                    type="button"
+                  <span
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       setSelectedCitation('Brown et al. (2020)');
                       setActiveCiteId('brown2020');
                       setCiteSubTab('selected');
+                      setHasTaggedPassage(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedCitation('Brown et al. (2020)');
+                        setActiveCiteId('brown2020');
+                        setCiteSubTab('selected');
+                      }
                     }}
                     style={{
                       display: 'inline',
-                      border: 'none',
                       borderBottom: `2px solid ${tokens.colors.border.brandSecondary}`,
                       padding: '1px 2px',
                       borderRadius: tokens.radius.highlight,
@@ -1274,30 +1737,40 @@ export function DocumentEditorPage() {
                       fontFamily: tokens.fontFamily,
                       fontSize: tokens.typeScale.lg.fontSize,
                       lineHeight: '28px',
-                      textAlign: 'left',
                       cursor: 'pointer',
                     }}
                   >
                     even in few-shot regimes where large models demonstrate strong in-context adaptation across unfamiliar tasks {STYLE_FORMATS[citationStyleKey].brown2020}
-                  </button>
+                  </span>
                   .
                 </p>
               </section>
 
-              <section style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
-                <h2 style={{ margin: 0, fontSize: tokens.typeScale.xl.fontSize, lineHeight: tokens.typeScale.xl.lineHeight, letterSpacing: '-0.1px', fontWeight: tokens.fontWeight.bold }}>
+              <section id={outlineSectionId('2.2 Clinical Decision Support')} style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
+                <h3 style={{ margin: 0, fontSize: tokens.typeScale.xl.fontSize, lineHeight: tokens.typeScale.xl.lineHeight, letterSpacing: '-0.1px', fontWeight: tokens.fontWeight.bold }}>
                   2.2 Clinical Decision Support
-                </h2>
+                </h3>
                 <p style={{ margin: 0, fontSize: tokens.typeScale.lg.fontSize, lineHeight: '28px', color: tokens.colors.text.primary }}>
                   Prior clinical NLP systems prioritized structured ontology mapping over open-ended synthesis.{' '}
-                  <button
-                    type="button"
+                  <span
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       setSelectedCitation('Singhal et al. (2023)');
+                      setActiveCiteId('singhal2023');
+                      setCiteSubTab('selected');
+                      setHasTaggedPassage(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedCitation('Singhal et al. (2023)');
+                        setActiveCiteId('singhal2023');
+                        setCiteSubTab('selected');
+                      }
                     }}
                     style={{
                       display: 'inline',
-                      border: 'none',
                       borderBottom: `2px solid ${tokens.colors.border.brandSecondary}`,
                       padding: '1px 2px',
                       borderRadius: tokens.radius.highlight,
@@ -1306,24 +1779,110 @@ export function DocumentEditorPage() {
                       fontFamily: tokens.fontFamily,
                       fontSize: tokens.typeScale.lg.fontSize,
                       lineHeight: '28px',
-                      textAlign: 'left',
                       cursor: 'pointer',
                     }}
                   >
-                    Instruction-tuned medical models achieve expert-level accuracy on standardized licensing exams when paired with chain-of-thought prompting (Singhal et al., 2023)
-                  </button>
+                    Instruction-tuned medical models achieve expert-level accuracy on standardized licensing exams when paired with chain-of-thought prompting {STYLE_FORMATS[citationStyleKey].singhal2023}
+                  </span>
                   , yet prospective bedside trials remain limited by auditability requirements.
                 </p>
               </section>
+
+              <section id={outlineSectionId('3. Methodology')} style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
+                <h2 style={{ margin: 0, fontSize: tokens.typeScale.h2.fontSize, lineHeight: tokens.typeScale.h2.lineHeight, letterSpacing: '-0.2px', fontWeight: tokens.fontWeight.bold }}>
+                  3. Methodology
+                </h2>
+                <p style={{ margin: 0, fontSize: tokens.typeScale.lg.fontSize, lineHeight: '28px', color: tokens.colors.text.primary }}>
+                  We index 1,420 emergency triage vignettes with temporal guideline snapshots and evaluate top-k dense retrieval against BM25 baselines under {file.style} provenance tracking.
+                </p>
+              </section>
+
+              <section id={outlineSectionId('References')} style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
+                <h2 style={{ margin: 0, fontSize: tokens.typeScale.h2.fontSize, lineHeight: tokens.typeScale.h2.lineHeight, letterSpacing: '-0.2px', fontWeight: tokens.fontWeight.bold }}>
+                  References
+                </h2>
+                <ul style={{ margin: 0, paddingLeft: tokens.spacing[4], display: 'flex', flexDirection: 'column', gap: tokens.spacing[1], fontSize: tokens.typeScale.base.fontSize, lineHeight: tokens.typeScale.baseRelaxed.lineHeight, color: tokens.colors.text.secondary }}>
+                  {PAPER_ORDER.map((id) => (
+                    <li key={id}>
+                      {INSPECTOR_PAPERS[id].title}. {INSPECTOR_PAPERS[id].meta}.
+                    </li>
+                  ))}
+                </ul>
+              </section>
+
+              {dynamicTypstSections.map((section) => (
+                <section
+                  key={`${String(section.level)}-${section.heading}`}
+                  id={outlineSectionId(section.heading)}
+                  style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}
+                >
+                  <h2
+                    style={{
+                      margin: 0,
+                      fontSize: section.level >= 3 ? tokens.typeScale.xl.fontSize : tokens.typeScale.h2.fontSize,
+                      lineHeight:
+                        section.level >= 3 ? tokens.typeScale.xl.lineHeight : tokens.typeScale.h2.lineHeight,
+                      letterSpacing: section.level >= 3 ? '-0.1px' : '-0.2px',
+                      fontWeight: tokens.fontWeight.bold,
+                    }}
+                  >
+                    {section.heading}
+                  </h2>
+                  <textarea
+                    aria-label={`Section: ${section.heading}`}
+                    value={section.body}
+                    onChange={(e) => {
+                      const nextTypst = upsertTypstSection(
+                        file.typstSource,
+                        section.heading,
+                        e.target.value,
+                        section.level,
+                      );
+                      updateDocumentContent(file.id, {
+                        typstSource: nextTypst,
+                        wordCount: countManuscriptWords(nextTypst),
+                        citationsCount: extractTypstCitations(nextTypst).length,
+                      });
+                    }}
+                    rows={4}
+                    style={{
+                      width: '100%',
+                      padding: 0,
+                      borderRadius: tokens.radius.control,
+                      border: `1px solid ${tokens.colors.border.transparent}`,
+                      backgroundColor: tokens.colors.border.transparent,
+                      fontFamily: tokens.fontFamily,
+                      fontSize: tokens.typeScale.lg.fontSize,
+                      lineHeight: '28px',
+                      color: tokens.colors.text.primary,
+                      resize: 'none',
+                      overflow: 'hidden',
+                      outline: 'none',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                </section>
+              ))}
             </article>
+            </>
           )}
         </main>
 
         {isAiOpen && (
+          <>
+          <ResizeHandle
+            ariaLabel="Resize right sidebar"
+            value={inspectorWidth}
+            min={INSPECTOR_MIN_WIDTH}
+            max={INSPECTOR_MAX_WIDTH}
+            defaultValue={INSPECTOR_DEFAULT_WIDTH}
+            invert
+            onChange={setInspectorWidth}
+          />
           <aside
             aria-label="AI Assistant sidebar"
             style={{
-              width: '380px',
+              width: `${String(inspectorWidth)}px`,
               flexShrink: 0,
               display: 'flex',
               flexDirection: 'column',
@@ -1333,67 +1892,100 @@ export function DocumentEditorPage() {
             }}
           >
             <div
-              role="tablist"
-              aria-label="Sidebar mode"
               style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                display: 'flex',
+                alignItems: 'stretch',
                 backgroundColor: tokens.colors.surface.white,
                 borderBottom: `1px solid ${tokens.colors.border.default}`,
                 flexShrink: 0,
               }}
             >
+              <div
+                role="tablist"
+                aria-label="Sidebar mode"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                }}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === 'citations'}
+                  onClick={() => {
+                    setRightTab('citations');
+                  }}
+                  style={{
+                    height: '44px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: tokens.spacing[1],
+                    border: 'none',
+                    borderBottom: `2px solid ${rightTab === 'citations' ? tokens.colors.brand.primary : tokens.colors.border.transparent}`,
+                    backgroundColor: tokens.colors.border.transparent,
+                    color: rightTab === 'citations' ? tokens.colors.brand.primary : tokens.colors.text.secondary,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.sm.fontSize,
+                    lineHeight: tokens.typeScale.sm.lineHeight,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Quote size={16} />
+                  <span>Citations ({file.citationsCount})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === 'assistant'}
+                  onClick={() => {
+                    setRightTab('assistant');
+                  }}
+                  style={{
+                    height: '44px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: tokens.spacing[1],
+                    border: 'none',
+                    borderBottom: `2px solid ${rightTab === 'assistant' ? tokens.colors.brand.primary : tokens.colors.border.transparent}`,
+                    backgroundColor: tokens.colors.border.transparent,
+                    color: rightTab === 'assistant' ? tokens.colors.brand.primary : tokens.colors.text.secondary,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.sm.fontSize,
+                    lineHeight: tokens.typeScale.sm.lineHeight,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Sparkles size={16} />
+                  <span>AI Assistant</span>
+                </button>
+              </div>
               <button
                 type="button"
-                role="tab"
-                aria-selected={rightTab === 'citations'}
+                aria-label="Close right sidebar"
+                title="Hide panel (Ctrl+Shift+\)"
+                className="folio-icon-btn"
                 onClick={() => {
-                  setRightTab('citations');
+                  setIsAiOpen(false);
                 }}
                 style={{
+                  width: '36px',
                   height: '44px',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: tokens.spacing[1],
                   border: 'none',
-                  borderBottom: `2px solid ${rightTab === 'citations' ? tokens.colors.brand.primary : tokens.colors.border.transparent}`,
+                  borderLeft: `1px solid ${tokens.colors.border.default}`,
                   backgroundColor: tokens.colors.border.transparent,
-                  color: rightTab === 'citations' ? tokens.colors.brand.primary : tokens.colors.text.secondary,
-                  fontFamily: tokens.fontFamily,
-                  fontSize: tokens.typeScale.sm.fontSize,
-                  lineHeight: tokens.typeScale.sm.lineHeight,
+                  color: tokens.colors.text.secondary,
                   cursor: 'pointer',
+                  flexShrink: 0,
                 }}
               >
-                <Quote size={16} />
-                <span>Citations ({file.citationsCount})</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={rightTab === 'assistant'}
-                onClick={() => {
-                  setRightTab('assistant');
-                }}
-                style={{
-                  height: '44px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: tokens.spacing[1],
-                  border: 'none',
-                  borderBottom: `2px solid ${rightTab === 'assistant' ? tokens.colors.brand.primary : tokens.colors.border.transparent}`,
-                  backgroundColor: tokens.colors.border.transparent,
-                  color: rightTab === 'assistant' ? tokens.colors.brand.primary : tokens.colors.text.secondary,
-                  fontFamily: tokens.fontFamily,
-                  fontSize: tokens.typeScale.sm.fontSize,
-                  lineHeight: tokens.typeScale.sm.lineHeight,
-                  cursor: 'pointer',
-                }}
-              >
-                <Sparkles size={16} />
-                <span>AI Assistant</span>
+                <X size={16} />
               </button>
             </div>
 
@@ -1776,7 +2368,7 @@ export function DocumentEditorPage() {
                             </p>
                           </div>
 
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing[2] }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing[2] }}>
                             <select
                               aria-label="Paraphrase style"
                               value={paraphraseTone}
@@ -1785,6 +2377,8 @@ export function DocumentEditorPage() {
                               }}
                               style={{
                                 height: '32px',
+                                minWidth: 0,
+                                flex: '1 1 130px',
                                 padding: `0 ${tokens.spacing[2]}`,
                                 borderRadius: tokens.radius.card,
                                 border: `1px solid ${tokens.colors.border.default}`,
@@ -1797,19 +2391,58 @@ export function DocumentEditorPage() {
                               <option value="concise">Academic concise</option>
                               <option value="synthesis">Neutral synthesis</option>
                             </select>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => {
-                                setParaphrasedIds((prev) => ({ ...prev, [activeCiteId]: true }));
-                                if (activeCiteId === 'lewis2020') {
-                                  setRagParagraph(`${paraphrasePreview} ${STYLE_FORMATS[citationStyleKey].lewis2020}`);
-                                }
+                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacing[2] }}>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={isEntailmentLoading}
+                                onClick={() => {
+                                  void handleVerifyEntailment();
+                                }}
+                              >
+                                {isEntailmentLoading ? 'Checking...' : 'Verify entailment'}
+                              </Button>
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => {
+                                  setParaphrasedIds((prev) => ({ ...prev, [activeCiteId]: true }));
+                                  if (activeCiteId === 'lewis2020') {
+                                    setRagParagraph(`${paraphrasePreview} ${STYLE_FORMATS[citationStyleKey].lewis2020}`);
+                                  }
+                                }}
+                              >
+                                Apply paraphrase
+                              </Button>
+                            </div>
+                          </div>
+
+                          {isEntailmentLoading && <LoadingState label="Checking citation entailment..." />}
+                          {entailmentError && (
+                            <ErrorState title="Entailment check error" description={entailmentError} />
+                          )}
+                          {entailmentVerdict && (
+                            <div
+                              role="status"
+                              aria-label="Entailment verdict"
+                              style={{
+                                padding: tokens.spacing[3],
+                                borderRadius: tokens.radius.card,
+                                border: `1px solid ${tokens.colors.border.default}`,
+                                backgroundColor: tokens.colors.surface.mint,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: tokens.spacing[1],
                               }}
                             >
-                              Apply paraphrase
-                            </Button>
-                          </div>
+                              <Badge variant={entailmentVerdict.verdict === 'unsupported' ? 'risk' : 'mint'}>
+                                {entailmentVerdict.verdict ? `Entailment: ${entailmentVerdict.verdict}` : 'Entailment checked'}
+                              </Badge>
+                              <span style={{ fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.primary }}>
+                                {entailmentVerdict.reply}
+                              </span>
+                            </div>
+                          )}
 
                           <div
                             style={{
@@ -2030,11 +2663,11 @@ export function DocumentEditorPage() {
                           variant="primary"
                           size="sm"
                           shape="control"
-                          icon={appliedSuggestion ? <Check size={12} /> : undefined}
+                          icon={appliedSuggestionIds[msg.id] ? <Check size={12} /> : undefined}
                           onClick={() => {
                             if (msg.suggestion) {
                               setRagParagraph(msg.suggestion);
-                              setAppliedSuggestion(true);
+                              setAppliedSuggestionIds((prev) => ({ ...prev, [msg.id]: true }));
                             }
                           }}
                           style={{
@@ -2046,12 +2679,19 @@ export function DocumentEditorPage() {
                             letterSpacing: '0.2px',
                           }}
                         >
-                          {appliedSuggestion ? 'Applied' : 'Apply to selection'}
+                          {appliedSuggestionIds[msg.id] ? 'Applied' : 'Apply to selection'}
                         </Button>
                         <Button
                           variant="secondary"
                           size="sm"
                           shape="control"
+                          icon={copiedSuggestionId === msg.id ? <Check size={12} /> : undefined}
+                          onClick={() => {
+                            if (msg.suggestion && 'clipboard' in navigator) {
+                              void navigator.clipboard.writeText(msg.suggestion);
+                            }
+                            setCopiedSuggestionId(msg.id);
+                          }}
                           style={{
                             height: '28px',
                             paddingLeft: '9px',
@@ -2061,7 +2701,7 @@ export function DocumentEditorPage() {
                             letterSpacing: '0.2px',
                           }}
                         >
-                          Copy
+                          {copiedSuggestionId === msg.id ? 'Copied' : 'Copy'}
                         </Button>
                       </div>
                     </div>
@@ -2086,69 +2726,113 @@ export function DocumentEditorPage() {
                   <ErrorState title="AI Assistant error" description={chatError} />
                 </div>
               )}
-              <div
-                style={{
-                  backgroundColor: tokens.colors.surface.white,
-                  borderTop: `1px solid ${tokens.colors.border.default}`,
-                  borderRight: `1px solid ${tokens.colors.border.default}`,
-                  borderLeft: `4px solid ${tokens.colors.brand.primary}`,
-                  borderTopLeftRadius: tokens.radius.card,
-                  borderTopRightRadius: tokens.radius.card,
-                  padding: '9px 13px 8px 16px',
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  justifyContent: 'space-between',
-                  gap: tokens.spacing[2],
-                }}
-              >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1], minWidth: 0 }}>
-                  <span
-                    style={{
-                      fontSize: tokens.typeScale.xs.fontSize,
-                      lineHeight: tokens.typeScale.xs.lineHeight,
-                      fontWeight: tokens.fontWeight.bold,
-                      letterSpacing: '0.2px',
-                      color: tokens.colors.brand.primary,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {activeOutline} · Paragraph 1
-                  </span>
-                  <span
-                    style={{
-                      fontSize: tokens.typeScale.smRelaxed.fontSize,
-                      lineHeight: tokens.typeScale.smRelaxed.lineHeight,
-                      color: tokens.colors.text.secondary,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    "{ragParagraph}"
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Clear tagged passage"
+              {hasTaggedPassage ? (
+                <div
                   style={{
-                    width: '24px',
-                    height: '24px',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderRadius: tokens.radius.control,
-                    border: 'none',
-                    backgroundColor: tokens.colors.border.transparent,
-                    color: tokens.colors.text.secondary,
-                    cursor: 'pointer',
-                    flexShrink: 0,
+                    backgroundColor: tokens.colors.surface.white,
+                    borderTop: `1px solid ${tokens.colors.border.default}`,
+                    borderRight: `1px solid ${tokens.colors.border.default}`,
+                    borderLeft: `4px solid ${tokens.colors.brand.primary}`,
+                    borderTopLeftRadius: tokens.radius.card,
+                    borderTopRightRadius: tokens.radius.card,
+                    padding: '9px 13px 8px 16px',
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'space-between',
+                    gap: tokens.spacing[2],
                   }}
                 >
-                  <X size={15} />
-                </button>
-              </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1], minWidth: 0 }}>
+                    <span
+                      style={{
+                        fontSize: tokens.typeScale.xs.fontSize,
+                        lineHeight: tokens.typeScale.xs.lineHeight,
+                        fontWeight: tokens.fontWeight.bold,
+                        letterSpacing: '0.2px',
+                        color: tokens.colors.brand.primary,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {activeOutline} · Paragraph 1
+                    </span>
+                    <span
+                      style={{
+                        fontSize: tokens.typeScale.smRelaxed.fontSize,
+                        lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                        color: tokens.colors.text.secondary,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      "{ragParagraph}"
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Clear tagged passage"
+                    className="folio-icon-btn"
+                    onClick={() => {
+                      setHasTaggedPassage(false);
+                    }}
+                    style={{
+                      width: '24px',
+                      height: '24px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderRadius: tokens.radius.control,
+                      border: 'none',
+                      backgroundColor: tokens.colors.border.transparent,
+                      color: tokens.colors.text.secondary,
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    backgroundColor: tokens.colors.surface.white,
+                    borderTop: `1px solid ${tokens.colors.border.default}`,
+                    borderLeft: `1px solid ${tokens.colors.border.default}`,
+                    borderRight: `1px solid ${tokens.colors.border.default}`,
+                    borderTopLeftRadius: tokens.radius.card,
+                    borderTopRightRadius: tokens.radius.card,
+                    padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: tokens.spacing[2],
+                  }}
+                >
+                  <span style={{ fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.secondary }}>
+                    No passage tagged
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHasTaggedPassage(true);
+                    }}
+                    style={{
+                      border: 'none',
+                      padding: 0,
+                      backgroundColor: tokens.colors.border.transparent,
+                      color: tokens.colors.brand.primary,
+                      fontFamily: tokens.fontFamily,
+                      fontSize: tokens.typeScale.xs.fontSize,
+                      fontWeight: tokens.fontWeight.bold,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Re-tag selection
+                  </button>
+                </div>
+              )}
               <div
                 style={{
                   backgroundColor: tokens.colors.surface.white,
@@ -2207,6 +2891,7 @@ export function DocumentEditorPage() {
               </>
             )}
           </aside>
+          </>
         )}
       </div>
 
@@ -2226,15 +2911,19 @@ export function DocumentEditorPage() {
               variant="primary"
               size="sm"
               onClick={() => {
+                const baseName = file.title.replace(/\.(docx|typ|tex|md)$/i, '');
+                downloadTextFile(`${baseName}.bib`, citations.map((c) => c.bibtex).join('\n\n'), 'application/x-bibtex;charset=utf-8');
                 setIsExportOpen(false);
               }}
             >
-              Word (.docx)
+              BibTeX (.bib)
             </Button>
             <Button
               variant="secondary"
               size="sm"
               onClick={() => {
+                const baseName = file.title.replace(/\.(docx|typ|tex|md)$/i, '');
+                downloadTextFile(`${baseName}.typ`, file.typstSource, 'text/plain;charset=utf-8');
                 setIsExportOpen(false);
               }}
             >
@@ -2245,6 +2934,7 @@ export function DocumentEditorPage() {
               size="sm"
               onClick={() => {
                 setIsExportOpen(false);
+                void handleExportTypstPdf();
               }}
             >
               PDF

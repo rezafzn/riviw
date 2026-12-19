@@ -17,9 +17,11 @@ export function App() {
           <Route path={ROUTES.open} element={<OpenManuscriptPage />} />
           <Route path={ROUTES.folders} element={<FoldersPage />} />
           <Route path={ROUTES.savedCitations} element={<SavedCitationsPage />} />
+          <Route path={ROUTES.citationsTable} element={<CitationTablePage />} />
           <Route path={ROUTES.citationGroups} element={<CitationGroupsPage />} />
           <Route path={ROUTES.editor} element={<DocumentEditorPage />} />
           <Route path={ROUTES.citationTable} element={<CitationTablePage />} />
+          <Route path={ROUTES.mendeleyCallback} element={<WorkspaceFilesPage />} />
           <Route path="*" element={<Navigate to={ROUTES.workspace} replace />} />
         </Routes>
       </BrowserRouter>

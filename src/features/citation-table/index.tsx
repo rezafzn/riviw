@@ -24,6 +24,7 @@ import {
   SearchInput,
   downloadTextFile,
   editorPath,
+  extractTypstCitations,
   tokens,
   useFolioStore,
   type IndexTier,
@@ -34,10 +35,11 @@ type PublisherDisplay = 'logo' | 'name';
 
 export function CitationTablePage() {
   const { docId } = useParams<{ docId: string }>();
+  const isUniversal = !docId;
   const navigate = useNavigate();
-  const { files, citations, mendeleySyncStatus, mendeleyError, syncMendeleyLibrary } = useFolioStore();
-  const file = files.find((f) => f.id === docId) ?? files[0];
-  const resolvedDocId = file?.id ?? 'clinical-triage-rag';
+  const { files, citations, settings, mendeleySyncStatus, mendeleyError, syncMendeleyLibrary } = useFolioStore();
+  const file = isUniversal ? undefined : (files.find((f) => f.id === docId) ?? files[0]);
+  const resolvedDocId = file?.id ?? files[0]?.id ?? 'clinical-triage-rag';
 
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'ALL' | PublicationType>('ALL');
@@ -49,8 +51,25 @@ export function CitationTablePage() {
   const [copiedBibtex, setCopiedBibtex] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
 
+  const referencedKeys =
+    !isUniversal && file
+      ? new Set(extractTypstCitations(file.typstSource).map((key) => key.toLowerCase()))
+      : new Set<string>();
+  const baseCitations =
+    !isUniversal && referencedKeys.size > 0
+      ? citations.filter((citation) => {
+          const compactId = citation.id.toLowerCase().replace(/[^a-z0-9]/g, '');
+          const bibKeyMatch = /\{([^,\s]+)/.exec(citation.bibtex)?.[1]?.toLowerCase();
+          return (
+            referencedKeys.has(citation.id.toLowerCase()) ||
+            referencedKeys.has(compactId) ||
+            (bibKeyMatch !== undefined && referencedKeys.has(bibKeyMatch))
+          );
+        })
+      : citations;
+
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredCitations = citations.filter((c) => {
+  const filteredCitations = baseCitations.filter((c) => {
     const matchesQuery =
       c.title.toLowerCase().includes(normalizedQuery) ||
       c.authors.toLowerCase().includes(normalizedQuery) ||
@@ -64,11 +83,11 @@ export function CitationTablePage() {
   const selectedSource =
     filteredCitations.find((c) => c.id === selectedId) ??
     filteredCitations[0] ??
-    citations[0];
+    baseCitations[0];
 
-  const q1Count = citations.filter((c) => c.indexTier === 'Q1').length;
-  const conferenceCount = citations.filter((c) => c.indexTier === 'Conference').length;
-  const bookCount = citations.filter((c) => c.indexTier === 'Book').length;
+  const q1Count = baseCitations.filter((c) => c.indexTier === 'Q1').length;
+  const conferenceCount = baseCitations.filter((c) => c.indexTier === 'Conference').length;
+  const bookCount = baseCitations.filter((c) => c.indexTier === 'Book').length;
 
   const handleSyncMendeley = () => {
     void syncMendeleyLibrary();
@@ -151,7 +170,9 @@ export function CitationTablePage() {
                 color: tokens.colors.text.primary,
               }}
             >
-              {file?.title ?? 'Retrieval-Augmented Reasoning in Clinical Triage.docx'}
+              {isUniversal
+                ? 'All Workspace Citations'
+                : (file?.title ?? 'Retrieval-Augmented Reasoning in Clinical Triage.docx')}
             </span>
             <span
               style={{
@@ -161,7 +182,7 @@ export function CitationTablePage() {
                 color: tokens.colors.text.secondary,
               }}
             >
-              Saved {file?.updatedAt ?? '2m ago'}
+              {isUniversal ? `Across ${String(files.length)} manuscripts` : `Saved ${file?.updatedAt ?? '2m ago'}`}
             </span>
           </div>
         </div>
@@ -176,7 +197,9 @@ export function CitationTablePage() {
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            {(file?.wordCount ?? 2480).toLocaleString()} words · {citations.length} citations
+            {isUniversal
+              ? `${String(files.length)} manuscripts · ${String(baseCitations.length)} citations`
+              : `${(file?.wordCount ?? 2480).toLocaleString()} words · ${String(baseCitations.length)} citations`}
           </span>
           <Button
             variant="secondary"
@@ -209,7 +232,7 @@ export function CitationTablePage() {
             shape="control"
             icon={<ArrowLeft size={16} />}
             onClick={() => {
-              void navigate(editorPath(resolvedDocId));
+              void navigate(isUniversal ? ROUTES.workspace : editorPath(resolvedDocId));
             }}
             style={{ paddingLeft: '9px', paddingRight: '9px' }}
           >
@@ -240,7 +263,7 @@ export function CitationTablePage() {
               paddingRight: tokens.spacing[1],
             }}
           >
-            {file?.style ?? 'APA 7th Edition'} active
+            {isUniversal ? `${settings.defaultStyle} default` : `${file?.style ?? 'APA 7th Edition'} active`}
           </span>
           <Button
             variant="secondary"
@@ -299,7 +322,7 @@ export function CitationTablePage() {
               gap: tokens.spacing[3],
             }}
           >
-            <MetricCard label="TOTAL REFERENCES" value={citations.length} />
+            <MetricCard label="TOTAL REFERENCES" value={baseCitations.length} />
             <MetricCard label="Q1 JOURNALS" value={q1Count} accent="brand" />
             <MetricCard label="CONFERENCES" value={conferenceCount} />
             <MetricCard label="BOOKS & CHAPTERS" value={bookCount} />
@@ -567,7 +590,9 @@ export function CitationTablePage() {
                           color: tokens.colors.text.primary,
                         }}
                       >
-                        Total cited references across manuscript
+                        {isUniversal
+                          ? 'Total cited references across workspace'
+                          : 'Total cited references across manuscript'}
                       </td>
                       <td
                         style={{

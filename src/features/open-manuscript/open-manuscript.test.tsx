@@ -1,8 +1,13 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { vi } from 'vitest';
 import { FolioStoreProvider } from '../../platform';
 import { OpenManuscriptPage } from './index';
+
+vi.mock('mammoth', () => ({
+  extractRawText: vi.fn().mockResolvedValue({ value: 'Extracted DOCX manuscript body.' }),
+}));
 
 function renderPage() {
   return render(
@@ -45,5 +50,22 @@ describe('OpenManuscriptPage', () => {
     await user.click(screen.getByRole('button', { name: 'Create' }));
 
     expect(screen.queryByRole('dialog', { name: 'Blank document' })).not.toBeInTheDocument();
+  });
+
+  it('extracts text when importing a .docx manuscript', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const input = screen.getByLabelText('Upload manuscript file');
+    const docxFile = new File(['PK'], 'clinical-draft.docx', {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    });
+    Object.defineProperty(docxFile, 'arrayBuffer', {
+      value: () => Promise.resolve(new ArrayBuffer(2)),
+    });
+    await user.upload(input, docxFile);
+
+    const mammoth = await import('mammoth');
+    expect(mammoth.extractRawText).toHaveBeenCalled();
   });
 });

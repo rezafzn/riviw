@@ -43,7 +43,29 @@ export function OpenManuscriptPage() {
     let typstSource: string | undefined;
     let abstract: string | undefined;
     let wordCount = 0;
-    if (!file.name.toLowerCase().endsWith('.docx') && typeof file.text === 'function') {
+    if (file.name.toLowerCase().endsWith('.docx') && typeof file.arrayBuffer === 'function') {
+      try {
+        const mammoth = await import('mammoth');
+        const arrayBuffer = await file.arrayBuffer();
+        const extracted = await mammoth.extractRawText({ arrayBuffer });
+        const content = extracted.value.trim();
+        if (content) {
+          typstSource = content;
+          wordCount = content.split(/\s+/).filter(Boolean).length;
+          const firstLine = content
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .find((line) => line.length > 0);
+          if (firstLine) {
+            abstract = firstLine;
+          }
+        }
+      } catch (err) {
+        setIsImporting(false);
+        setImportError(err instanceof Error ? err.message : 'Failed to parse .docx file.');
+        return;
+      }
+    } else if (!file.name.toLowerCase().endsWith('.docx') && typeof file.text === 'function') {
       const content = await file.text();
       if (content.trim()) {
         typstSource = content;

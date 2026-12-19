@@ -8,10 +8,10 @@ import {
   ErrorState,
   LoadingState,
   Modal,
+  ROUTES,
   SearchInput,
   TextInput,
   WorkspaceLayout,
-  citationTablePath,
   editorPath,
   synthesizeWorkspace,
   tokens,
@@ -446,7 +446,7 @@ export function WorkspaceFilesPage() {
                 size="sm"
                 icon={<Table2 size={16} />}
                 onClick={() => {
-                  void navigate(citationTablePath(activeDocId));
+                  void navigate(ROUTES.citationsTable);
                 }}
               >
                 Citation table

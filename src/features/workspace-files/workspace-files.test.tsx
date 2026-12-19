@@ -1,8 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { vi } from 'vitest';
-import { FolioStoreProvider } from '../../platform';
+import { FolioStoreProvider, ROUTES } from '../../platform';
 import { WorkspaceFilesPage } from './index';
 
 function renderPage() {
@@ -91,5 +91,23 @@ describe('WorkspaceFilesPage', () => {
     );
     expect(screen.queryByRole('listbox', { name: 'Paper mentions' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Ask Folio AI')).toHaveValue('@Lewis et al. (2020) ');
+  });
+
+  it('navigates from Citation table button to the universal citation table route', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={[ROUTES.workspace]}>
+        <FolioStoreProvider>
+          <Routes>
+            <Route path={ROUTES.workspace} element={<WorkspaceFilesPage />} />
+            <Route path={ROUTES.citationsTable} element={<div>Universal table route</div>} />
+            <Route path={ROUTES.citationTable} element={<div>Document table route</div>} />
+          </Routes>
+        </FolioStoreProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Citation table' }));
+    expect(screen.getByText('Universal table route')).toBeInTheDocument();
   });
 });
