@@ -61,6 +61,38 @@ export function synthesizeWorkspace(
   return postJson<SynthesizeWorkspaceResult>('/api/ai/synthesize', input, signal);
 }
 
+export interface IntegrationHealth {
+  ok: boolean;
+  geminiConfigured: boolean;
+  geminiModel: string;
+  ollamaConfigured: boolean;
+  ollamaModel: string;
+  aiProvider: 'gemini' | 'ollama' | 'none';
+  mendeleyConfigured: boolean;
+  workspacePersistence: boolean;
+}
+
+export async function fetchIntegrationHealth(signal?: AbortSignal): Promise<IntegrationHealth> {
+  const response = await fetch('/api/health', {
+    method: 'GET',
+    ...(signal !== undefined ? { signal } : {}),
+  });
+  const data = (await response.json().catch(() => ({}))) as Partial<IntegrationHealth> & { error?: string };
+  if (!response.ok) {
+    throw new Error(data.error ?? `Health check failed (${String(response.status)})`);
+  }
+  return {
+    ok: Boolean(data.ok),
+    geminiConfigured: Boolean(data.geminiConfigured),
+    geminiModel: typeof data.geminiModel === 'string' ? data.geminiModel : 'gemini-2.5-flash',
+    ollamaConfigured: Boolean(data.ollamaConfigured),
+    ollamaModel: typeof data.ollamaModel === 'string' ? data.ollamaModel : 'llama3.2',
+    aiProvider: data.aiProvider === 'gemini' || data.aiProvider === 'ollama' ? data.aiProvider : 'none',
+    mendeleyConfigured: Boolean(data.mendeleyConfigured),
+    workspacePersistence: Boolean(data.workspacePersistence),
+  };
+}
+
 export function auditCitation(
   input: AuditCitationInput,
   signal?: AbortSignal,

@@ -46,9 +46,11 @@ export {
 } from './typst';
 export {
   auditCitation,
+  fetchIntegrationHealth,
   synthesizeWorkspace,
   type AuditCitationInput,
   type AuditCitationResult,
+  type IntegrationHealth,
   type SynthesizeWorkspaceInput,
   type SynthesizeWorkspaceResult,
 } from './integrations/ai';

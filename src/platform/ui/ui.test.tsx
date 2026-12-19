@@ -234,42 +234,32 @@ describe('platform ui and store', () => {
     const user = userEvent.setup();
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            updatedAt: null,
-            state: null,
-          }),
-          {
+      .mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('/api/health')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                ok: true,
+                geminiConfigured: true,
+                geminiModel: 'gemini-2.5-flash',
+                ollamaConfigured: false,
+                ollamaModel: 'llama3.2',
+                aiProvider: 'gemini',
+                mendeleyConfigured: false,
+                workspacePersistence: true,
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ state: null, updatedAt: '2026-12-19T12:00:00.000Z', ok: true, resetAt: '2026-12-19T12:10:00.000Z' }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
-          },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ updatedAt: '2026-12-19T12:00:00.000Z' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            updatedAt: '2026-12-19T12:05:00.000Z',
-            state: null,
           }),
-          {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ ok: true, resetAt: '2026-12-19T12:10:00.000Z' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
+        );
+      });
 
     render(
       <MemoryRouter>
@@ -280,6 +270,8 @@ describe('platform ui and store', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(await screen.findByText('Integration status')).toBeInTheDocument();
+    expect(await screen.findByText('gemini')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save to server' }));
     expect(await screen.findByText('Last synced: 2026-12-19T12:00:00.000Z')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Synced');
@@ -287,7 +279,7 @@ describe('platform ui and store', () => {
     await user.click(screen.getByRole('button', { name: 'Restore from server' }));
     await user.click(screen.getByRole('button', { name: 'Reset server backup' }));
     expect(await screen.findByText('Not synced')).toBeInTheDocument();
-    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    expect(fetchSpy).toHaveBeenCalledWith('/api/health', expect.objectContaining({ method: 'GET' }));
     fetchSpy.mockRestore();
   });
 
@@ -321,18 +313,40 @@ describe('platform ui and store', () => {
     };
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ state: remoteState, updatedAt: '2026-12-20T00:00:00.000Z' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ state: null, updatedAt: '2026-12-20T00:01:00.000Z' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
+      .mockImplementation((input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('/api/health')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                ok: true,
+                geminiConfigured: false,
+                geminiModel: 'gemini-2.5-flash',
+                ollamaConfigured: true,
+                ollamaModel: 'llama3.2',
+                aiProvider: 'ollama',
+                mendeleyConfigured: false,
+                workspacePersistence: true,
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (init?.method === 'PUT') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ state: null, updatedAt: '2026-12-20T00:01:00.000Z' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ state: remoteState, updatedAt: '2026-12-20T00:00:00.000Z' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      });
 
     render(
       <MemoryRouter>
@@ -348,9 +362,9 @@ describe('platform ui and store', () => {
     await user.click(screen.getByRole('button', { name: 'Start blank workspace' }));
     expect(screen.getByTestId('file-count')).toHaveTextContent('0');
     expect(await screen.findByText('Last synced: 2026-12-20T00:01:00.000Z')).toBeInTheDocument();
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(fetchSpy.mock.calls[1]?.[0]).toBe('/api/workspace');
-    expect(fetchSpy.mock.calls[1]?.[1]?.method).toBe('PUT');
+    const putCalls = fetchSpy.mock.calls.filter((call) => call[1]?.method === 'PUT');
+    expect(putCalls).toHaveLength(1);
+    expect(putCalls[0]?.[0]).toBe('/api/workspace');
     fetchSpy.mockRestore();
   });
 

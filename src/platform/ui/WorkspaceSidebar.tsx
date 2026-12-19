@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Bookmark,
   FileText,
@@ -11,6 +11,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
+import { fetchIntegrationHealth, type IntegrationHealth } from '../integrations/ai';
 import { ROUTES } from '../shell';
 import { useFolioStore, type CitationStyle } from '../store/context';
 import { tokens } from '../tokens';
@@ -115,7 +116,28 @@ export function WorkspaceSidebar() {
     resetWorkspace,
   } = useFolioStore();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [integrationHealth, setIntegrationHealth] = useState<IntegrationHealth | null>(null);
+  const [healthUnavailable, setHealthUnavailable] = useState(false);
   const [isCollapsed, setIsCollapsed] = usePersistedBoolean('folio:ui:workspaceSidebarCollapsed', false);
+
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    const controller = new AbortController();
+    setHealthUnavailable(false);
+    void fetchIntegrationHealth(controller.signal)
+      .then((health) => {
+        if (controller.signal.aborted) return;
+        setIntegrationHealth(health);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setIntegrationHealth(null);
+        setHealthUnavailable(true);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [isSettingsOpen]);
   const [sidebarWidth, setSidebarWidth] = usePersistedNumber(
     'folio:ui:workspaceSidebarWidth',
     SIDEBAR_DEFAULT_WIDTH,
@@ -503,6 +525,63 @@ export function WorkspaceSidebar() {
               <span style={{ fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.secondary }}>
                 Last synced: {workspaceLastSyncedAt}
               </span>
+            )}
+          </div>
+
+          <div
+            aria-label="Integration status"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: tokens.spacing[2],
+              paddingTop: tokens.spacing[3],
+              borderTop: `1px solid ${tokens.colors.border.default}`,
+              fontFamily: tokens.fontFamily,
+              fontSize: tokens.typeScale.xs.fontSize,
+              color: tokens.colors.text.secondary,
+            }}
+          >
+            <span
+              style={{
+                fontWeight: tokens.fontWeight.bold,
+                color: tokens.colors.text.primary,
+              }}
+            >
+              Integration status
+            </span>
+            {healthUnavailable ? (
+              <span style={{ color: tokens.colors.text.risk }}>
+                Local API server unreachable. Offline fallback active.
+              </span>
+            ) : !integrationHealth ? (
+              <span>Checking server integrations...</span>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Gemini AI ({integrationHealth.geminiModel})</span>
+                  <span style={{ color: integrationHealth.geminiConfigured ? tokens.colors.brand.primary : tokens.colors.text.secondary }}>
+                    {integrationHealth.geminiConfigured ? 'Configured' : 'Not configured'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Ollama local LLM ({integrationHealth.ollamaModel})</span>
+                  <span style={{ color: integrationHealth.ollamaConfigured ? tokens.colors.brand.primary : tokens.colors.text.secondary }}>
+                    {integrationHealth.ollamaConfigured ? 'Configured' : 'Not configured'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Mendeley OAuth</span>
+                  <span style={{ color: integrationHealth.mendeleyConfigured ? tokens.colors.brand.primary : tokens.colors.text.secondary }}>
+                    {integrationHealth.mendeleyConfigured ? 'Configured' : 'Not configured'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Active AI provider</span>
+                  <span style={{ color: tokens.colors.text.primary, fontWeight: tokens.fontWeight.bold }}>
+                    {integrationHealth.aiProvider}
+                  </span>
+                </div>
+              </div>
             )}
           </div>
 

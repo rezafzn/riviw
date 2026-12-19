@@ -446,4 +446,60 @@ describe('Folio API server', () => {
       expect(missingApiBody.error).toBe('API endpoint not found.');
     });
   });
+
+  it('reports ollamaConfigured and routes /api/ai/synthesize to Ollama when configured without Gemini', async () => {
+    const previousGemini = process.env.GEMINI_API_KEY;
+    const previousOllama = process.env.OLLAMA_BASE_URL;
+    const previousModel = process.env.OLLAMA_MODEL;
+    delete process.env.GEMINI_API_KEY;
+    process.env.OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
+    process.env.OLLAMA_MODEL = 'llama3.2';
+    try {
+      const healthRes = await fetch(`${baseUrl}/api/health`);
+      expect(healthRes.status).toBe(200);
+      const healthBody = (await healthRes.json()) as {
+        ollamaConfigured: boolean;
+        ollamaModel: string;
+        aiProvider: string;
+      };
+      expect(healthBody.ollamaConfigured).toBe(true);
+      expect(healthBody.ollamaModel).toBe('llama3.2');
+      expect(healthBody.aiProvider).toBe('ollama');
+
+      const originalFetch = globalThis.fetch;
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        if (typeof input === 'string' && input.includes('127.0.0.1:11434/api/chat')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                message: {
+                  content: JSON.stringify({ answer: 'Offline synthesis.', citedPaperIds: ['lewis-2020'] }),
+                },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return originalFetch(input, init);
+      });
+
+      const synthRes = await fetch(`${baseUrl}/api/ai/synthesize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Summarize offline' }),
+      });
+      expect(synthRes.status).toBe(200);
+      const synthBody = (await synthRes.json()) as { answer: string; citedPaperIds: string[]; model: string };
+      expect(synthBody.answer).toBe('Offline synthesis.');
+      expect(synthBody.citedPaperIds).toEqual(['lewis-2020']);
+      expect(synthBody.model).toBe('llama3.2');
+    } finally {
+      if (previousGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = previousGemini;
+      if (previousOllama === undefined) delete process.env.OLLAMA_BASE_URL;
+      else process.env.OLLAMA_BASE_URL = previousOllama;
+      if (previousModel === undefined) delete process.env.OLLAMA_MODEL;
+      else process.env.OLLAMA_MODEL = previousModel;
+    }
+  });
 });

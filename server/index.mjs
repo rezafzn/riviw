@@ -78,6 +78,23 @@ export function createApp(options = {}) {
     return { apiKey, model };
   }
 
+  function getOllamaConfig() {
+    const baseUrl = process.env.OLLAMA_BASE_URL?.trim();
+    const model = process.env.OLLAMA_MODEL?.trim() || 'llama3.2';
+    return { baseUrl, model };
+  }
+
+  function resolveAiProvider() {
+    const explicit = process.env.AI_PROVIDER?.trim().toLowerCase();
+    const { apiKey } = getGeminiConfig();
+    const { baseUrl } = getOllamaConfig();
+    if (explicit === 'ollama') return baseUrl ? 'ollama' : 'none';
+    if (explicit === 'gemini') return apiKey ? 'gemini' : 'none';
+    if (apiKey) return 'gemini';
+    if (baseUrl) return 'ollama';
+    return 'none';
+  }
+
   function getMendeleyConfig() {
     const clientId = process.env.MENDELEY_CLIENT_ID?.trim();
     const clientSecret = process.env.MENDELEY_CLIENT_SECRET?.trim();
@@ -141,13 +158,81 @@ export function createApp(options = {}) {
     return { model, parsed };
   }
 
+  async function callOllama(systemInstruction, userPrompt) {
+    const { baseUrl, model } = getOllamaConfig();
+    if (!baseUrl) {
+      const error = new Error('OLLAMA_BASE_URL is not configured on the API server.');
+      error.statusCode = 503;
+      throw error;
+    }
+
+    const endpoint = `${baseUrl.replace(/\/+$/, '')}/api/chat`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        format: 'json',
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      const error = new Error(`Ollama API error (${String(response.status)}): ${text}`);
+      error.statusCode = response.status;
+      throw error;
+    }
+
+    const payload = await response.json();
+    const rawText = payload?.message?.content;
+    if (typeof rawText !== 'string' || !rawText.trim()) {
+      const error = new Error('Ollama returned an empty response.');
+      error.statusCode = 502;
+      throw error;
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      const error = new Error('Ollama returned malformed JSON.');
+      error.statusCode = 502;
+      throw error;
+    }
+
+    if (!isPlainObject(parsed)) {
+      const error = new Error('Ollama returned an unexpected JSON shape.');
+      error.statusCode = 502;
+      throw error;
+    }
+
+    return { model, parsed };
+  }
+
+  async function callAi(systemInstruction, userPrompt) {
+    const provider = resolveAiProvider();
+    if (provider === 'ollama') {
+      return callOllama(systemInstruction, userPrompt);
+    }
+    return callGemini(systemInstruction, userPrompt);
+  }
+
   app.get('/api/health', (_req, res) => {
     const { apiKey, model } = getGeminiConfig();
+    const { baseUrl: ollamaBaseUrl, model: ollamaModel } = getOllamaConfig();
     const { clientId, clientSecret } = getMendeleyConfig();
     res.json({
       ok: true,
       geminiConfigured: Boolean(apiKey),
       geminiModel: model,
+      ollamaConfigured: Boolean(ollamaBaseUrl),
+      ollamaModel,
+      aiProvider: resolveAiProvider(),
       mendeleyConfigured: Boolean(clientId && clientSecret),
       workspacePersistence: true,
     });
@@ -214,7 +299,7 @@ export function createApp(options = {}) {
         citations,
       });
 
-      const { model, parsed } = await callGemini(systemInstruction, userPrompt);
+      const { model, parsed } = await callAi(systemInstruction, userPrompt);
       res.json({
         answer: typeof parsed.answer === 'string' ? parsed.answer : 'Synthesis complete.',
         citedPaperIds: Array.isArray(parsed.citedPaperIds)
@@ -258,7 +343,7 @@ export function createApp(options = {}) {
         citation: isPlainObject(citation) ? citation : null,
       });
 
-      const { model, parsed } = await callGemini(systemInstruction, userPrompt);
+      const { model, parsed } = await callAi(systemInstruction, userPrompt);
       const verdict =
         typeof parsed.verdict === 'string' && VALID_VERDICTS.has(parsed.verdict) ? parsed.verdict : undefined;
       res.json({
