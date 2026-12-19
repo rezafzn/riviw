@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { FolioStoreProvider, useFolioStore } from '../store';
+import { FolioStoreProvider } from '../store';
+import { useFolioStore } from '../store/context';
 import {
   Badge,
   Button,
@@ -11,8 +12,46 @@ import {
   MetricCard,
   Modal,
   PillToggle,
+  ResizeHandle,
   WorkspaceSidebar,
+  usePersistedBoolean,
+  usePersistedNumber,
 } from './index';
+
+function PersistedStateHarness() {
+  const [count, setCount] = usePersistedNumber('folio:test:count', 200, 100, 300);
+  const [flag, setFlag] = usePersistedBoolean('folio:test:flag', false);
+  return (
+    <div>
+      <span data-testid="persisted-count">{count}</span>
+      <span data-testid="persisted-flag">{String(flag)}</span>
+      <button
+        type="button"
+        onClick={() => {
+          setCount(999);
+        }}
+      >
+        set-high
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setCount(10);
+        }}
+      >
+        set-low
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setFlag((prev) => !prev);
+        }}
+      >
+        toggle-flag
+      </button>
+    </div>
+  );
+}
 
 function StoreHarness() {
   const { files, folders, citations, citationLists, createDocument, createFolder, createCitationList, assignCitationList } =
@@ -153,5 +192,127 @@ describe('platform ui and store', () => {
 
     await user.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByRole('dialog', { name: 'Workspace settings' })).not.toBeInTheDocument();
+  });
+
+  it('collapses, expands, and resizes WorkspaceSidebar and closes Modal on Escape', async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    render(
+      <MemoryRouter>
+        <FolioStoreProvider>
+          <WorkspaceSidebar />
+          <Modal open title="Escape Test" onClose={onClose}>
+            <span>Body</span>
+          </Modal>
+        </FolioStoreProvider>
+      </MemoryRouter>,
+    );
+
+    const separator = screen.getByRole('separator', { name: 'Resize workspace sidebar' });
+    separator.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(window.localStorage.getItem('folio:ui:workspaceSidebarWidth')).toBe('256');
+
+    await user.dblClick(separator);
+    expect(window.localStorage.getItem('folio:ui:workspaceSidebarWidth')).toBe('240');
+
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument();
+    expect(screen.queryByRole('separator', { name: 'Resize workspace sidebar' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Expand sidebar' }));
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves and restores workspace state via server backup controls in settings', async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ updatedAt: '2026-12-19T12:00:00.000Z' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            updatedAt: '2026-12-19T12:05:00.000Z',
+            state: null,
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      );
+
+    render(
+      <MemoryRouter>
+        <FolioStoreProvider>
+          <WorkspaceSidebar />
+        </FolioStoreProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Save to server' }));
+    expect(await screen.findByText('Last synced: 2026-12-19T12:00:00.000Z')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Synced');
+
+    await user.click(screen.getByRole('button', { name: 'Restore from server' }));
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    fetchSpy.mockRestore();
+  });
+
+  it('clamps and persists values for ResizeHandle and usePersistedState hooks', async () => {
+    window.localStorage.clear();
+    window.localStorage.setItem('folio:test:count', 'not-a-number');
+    const user = userEvent.setup();
+    const onResize = vi.fn();
+
+    render(
+      <div>
+        <PersistedStateHarness />
+        <ResizeHandle
+          ariaLabel="Test resize"
+          value={200}
+          min={100}
+          max={300}
+          defaultValue={220}
+          onChange={onResize}
+        />
+      </div>,
+    );
+
+    expect(screen.getByTestId('persisted-count')).toHaveTextContent('200');
+    await user.click(screen.getByRole('button', { name: 'set-high' }));
+    expect(screen.getByTestId('persisted-count')).toHaveTextContent('300');
+    expect(window.localStorage.getItem('folio:test:count')).toBe('300');
+
+    await user.click(screen.getByRole('button', { name: 'set-low' }));
+    expect(screen.getByTestId('persisted-count')).toHaveTextContent('100');
+
+    expect(screen.getByTestId('persisted-flag')).toHaveTextContent('false');
+    await user.click(screen.getByRole('button', { name: 'toggle-flag' }));
+    expect(screen.getByTestId('persisted-flag')).toHaveTextContent('true');
+    expect(window.localStorage.getItem('folio:test:flag')).toBe('true');
+
+    const handle = screen.getByRole('separator', { name: 'Test resize' });
+    handle.focus();
+    await user.keyboard('{Home}');
+    expect(onResize).toHaveBeenLastCalledWith(100);
+    await user.keyboard('{End}');
+    expect(onResize).toHaveBeenLastCalledWith(300);
+    await user.keyboard('{Enter}');
+    expect(onResize).toHaveBeenLastCalledWith(220);
+    await user.keyboard('{ArrowLeft}');
+    expect(onResize).toHaveBeenLastCalledWith(184);
   });
 });

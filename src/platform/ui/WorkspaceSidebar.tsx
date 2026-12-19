@@ -4,36 +4,49 @@ import {
   FileText,
   FolderOpen,
   Layers,
+  PanelLeftClose,
+  PanelLeftOpen,
   PlusSquare,
   Settings,
   BookOpen,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { ROUTES } from '../shell';
-import { useFolioStore, type CitationStyle } from '../store';
+import { useFolioStore, type CitationStyle } from '../store/context';
 import { tokens } from '../tokens';
 import { Button } from './Button';
 import { Modal } from './Modal';
+import { ResizeHandle } from './ResizeHandle';
+import { usePersistedBoolean, usePersistedNumber } from './usePersistedState';
+
+const SIDEBAR_DEFAULT_WIDTH = 240;
+const SIDEBAR_MIN_WIDTH = 180;
+const SIDEBAR_MAX_WIDTH = 360;
+const SIDEBAR_COLLAPSED_WIDTH = 64;
 
 interface NavItemProps {
   to: string;
   label: string;
   count?: number;
   icon: ReactNode;
+  collapsed: boolean;
 }
 
-function SidebarNavItem({ to, label, count, icon }: NavItemProps) {
+function SidebarNavItem({ to, label, count, icon, collapsed }: NavItemProps) {
   return (
     <NavLink
       to={to}
       end={to === ROUTES.workspace}
+      title={collapsed ? label : undefined}
+      aria-label={collapsed ? label : undefined}
+      className="folio-nav-item"
       style={({ isActive }) => ({
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'space-between',
+        justifyContent: collapsed ? 'center' : 'space-between',
         height: '36px',
-        paddingLeft: tokens.spacing[2],
-        paddingRight: tokens.spacing[2],
+        paddingLeft: collapsed ? 0 : tokens.spacing[2],
+        paddingRight: collapsed ? 0 : tokens.spacing[2],
         borderRadius: tokens.radius.control,
         textDecoration: 'none',
         fontFamily: tokens.fontFamily,
@@ -47,11 +60,22 @@ function SidebarNavItem({ to, label, count, icon }: NavItemProps) {
     >
       {({ isActive }) => (
         <>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: tokens.spacing[2],
+              minWidth: 0,
+            }}
+          >
             {icon}
-            <span>{label}</span>
+            {!collapsed && (
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {label}
+              </span>
+            )}
           </span>
-          {count !== undefined && (
+          {!collapsed && count !== undefined && (
             <span
               style={{
                 fontSize: tokens.typeScale.xs.fontSize,
@@ -78,151 +102,233 @@ export function WorkspaceSidebar() {
     settings,
     mendeleySyncStatus,
     mendeleyError,
+    workspaceSyncStatus,
+    workspaceSyncError,
+    workspaceLastSyncedAt,
     updateSettings,
     connectMendeley,
     disconnectMendeley,
+    saveWorkspaceToServer,
+    loadWorkspaceFromServer,
     resetWorkspace,
   } = useFolioStore();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isCollapsed, setIsCollapsed] = usePersistedBoolean('folio:ui:workspaceSidebarCollapsed', false);
+  const [sidebarWidth, setSidebarWidth] = usePersistedNumber(
+    'folio:ui:workspaceSidebarWidth',
+    SIDEBAR_DEFAULT_WIDTH,
+    SIDEBAR_MIN_WIDTH,
+    SIDEBAR_MAX_WIDTH,
+  );
 
   return (
-    <aside
-      aria-label="Workspace navigation"
-      style={{
-        width: '240px',
-        flexShrink: 0,
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        padding: `${tokens.spacing[4]} ${tokens.spacing[3]}`,
-        backgroundColor: tokens.colors.surface.subtle,
-        borderRight: `1px solid ${tokens.colors.border.default}`,
-        boxSizing: 'border-box',
-      }}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[6] }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: tokens.spacing[2],
-            paddingLeft: tokens.spacing[2],
-            paddingRight: tokens.spacing[2],
-          }}
-        >
-          <div
-            style={{
-              width: '32px',
-              height: '32px',
-              borderRadius: tokens.radius.control,
-              backgroundColor: tokens.colors.brand.primary,
-              color: tokens.colors.text.inverse,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}
-          >
-            <BookOpen size={18} />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <span
-              style={{
-                fontFamily: tokens.fontFamily,
-                fontSize: tokens.typeScale.md.fontSize,
-                lineHeight: tokens.typeScale.md.lineHeight,
-                fontWeight: tokens.fontWeight.bold,
-                color: tokens.colors.text.primary,
-              }}
-            >
-              Folio
-            </span>
-            <span
-              style={{
-                fontFamily: tokens.fontFamily,
-                fontSize: tokens.typeScale.smRelaxed.fontSize,
-                lineHeight: tokens.typeScale.smRelaxed.lineHeight,
-                color: tokens.colors.text.secondary,
-              }}
-            >
-              Research Studio
-            </span>
-          </div>
-        </div>
-
-        <nav aria-label="Workspace sections" style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
-          <SidebarNavItem to={ROUTES.open} label="Open" icon={<PlusSquare size={18} />} />
-          <SidebarNavItem
-            to={ROUTES.workspace}
-            label="Files"
-            count={files.length}
-            icon={<FileText size={18} />}
-          />
-          <SidebarNavItem
-            to={ROUTES.folders}
-            label="Folders"
-            count={folders.length}
-            icon={<FolderOpen size={18} />}
-          />
-
-          <div
-            role="separator"
-            style={{
-              height: '1px',
-              backgroundColor: tokens.colors.border.default,
-              margin: `${tokens.spacing[1]} 0`,
-            }}
-          />
-
-          <SidebarNavItem
-            to={ROUTES.savedCitations}
-            label="Saved citations"
-            count={citations.length}
-            icon={<Bookmark size={18} />}
-          />
-          <SidebarNavItem
-            to={ROUTES.citationGroups}
-            label="Citation groups"
-            count={groups.length}
-            icon={<Layers size={18} />}
-          />
-        </nav>
-      </div>
-
-      <div
+    <>
+      <aside
+        aria-label="Workspace navigation"
         style={{
-          borderTop: `1px solid ${tokens.colors.border.default}`,
-          paddingTop: '13px',
+          width: isCollapsed ? `${String(SIDEBAR_COLLAPSED_WIDTH)}px` : `${String(sidebarWidth)}px`,
+          flexShrink: 0,
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          padding: `${tokens.spacing[4]} ${isCollapsed ? tokens.spacing[2] : tokens.spacing[3]}`,
+          backgroundColor: tokens.colors.surface.subtle,
+          borderRight: `1px solid ${tokens.colors.border.default}`,
+          boxSizing: 'border-box',
+          overflow: 'hidden',
         }}
       >
-        <button
-          type="button"
-          onClick={() => {
-            setIsSettingsOpen(true);
-          }}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[6] }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: isCollapsed ? 'center' : 'space-between',
+              gap: tokens.spacing[2],
+              paddingLeft: isCollapsed ? 0 : tokens.spacing[2],
+              paddingRight: isCollapsed ? 0 : 0,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], minWidth: 0 }}>
+              <div
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: tokens.radius.control,
+                  backgroundColor: tokens.colors.brand.primary,
+                  color: tokens.colors.text.inverse,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <BookOpen size={18} />
+              </div>
+              {!isCollapsed && (
+                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                  <span
+                    style={{
+                      fontFamily: tokens.fontFamily,
+                      fontSize: tokens.typeScale.md.fontSize,
+                      lineHeight: tokens.typeScale.md.lineHeight,
+                      fontWeight: tokens.fontWeight.bold,
+                      color: tokens.colors.text.primary,
+                    }}
+                  >
+                    Folio
+                  </span>
+                  <span
+                    style={{
+                      fontFamily: tokens.fontFamily,
+                      fontSize: tokens.typeScale.smRelaxed.fontSize,
+                      lineHeight: tokens.typeScale.smRelaxed.lineHeight,
+                      color: tokens.colors.text.secondary,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Research Studio
+                  </span>
+                </div>
+              )}
+            </div>
+            {!isCollapsed && (
+              <button
+                type="button"
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar"
+                className="folio-icon-btn"
+                onClick={() => {
+                  setIsCollapsed(true);
+                }}
+                style={{
+                  width: '28px',
+                  height: '28px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: tokens.radius.control,
+                  border: 'none',
+                  backgroundColor: tokens.colors.border.transparent,
+                  color: tokens.colors.text.secondary,
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                <PanelLeftClose size={16} />
+              </button>
+            )}
+          </div>
+
+          <nav aria-label="Workspace sections" style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
+            {isCollapsed && (
+              <button
+                type="button"
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                className="folio-icon-btn"
+                onClick={() => {
+                  setIsCollapsed(false);
+                }}
+                style={{
+                  width: '100%',
+                  height: '36px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: tokens.radius.control,
+                  border: 'none',
+                  backgroundColor: tokens.colors.border.transparent,
+                  color: tokens.colors.text.secondary,
+                  cursor: 'pointer',
+                  marginBottom: tokens.spacing[1],
+                }}
+              >
+                <PanelLeftOpen size={18} />
+              </button>
+            )}
+            <SidebarNavItem to={ROUTES.open} label="Open" icon={<PlusSquare size={18} />} collapsed={isCollapsed} />
+            <SidebarNavItem
+              to={ROUTES.workspace}
+              label="Files"
+              count={files.length}
+              icon={<FileText size={18} />}
+              collapsed={isCollapsed}
+            />
+            <SidebarNavItem
+              to={ROUTES.folders}
+              label="Folders"
+              count={folders.length}
+              icon={<FolderOpen size={18} />}
+              collapsed={isCollapsed}
+            />
+
+            <div
+              role="separator"
+              style={{
+                height: '1px',
+                backgroundColor: tokens.colors.border.default,
+                margin: `${tokens.spacing[1]} 0`,
+              }}
+            />
+
+            <SidebarNavItem
+              to={ROUTES.savedCitations}
+              label="Saved citations"
+              count={citations.length}
+              icon={<Bookmark size={18} />}
+              collapsed={isCollapsed}
+            />
+            <SidebarNavItem
+              to={ROUTES.citationGroups}
+              label="Citation groups"
+              count={groups.length}
+              icon={<Layers size={18} />}
+              collapsed={isCollapsed}
+            />
+          </nav>
+        </div>
+
+        <div
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: tokens.spacing[2],
-            width: '100%',
-            height: '36px',
-            paddingLeft: tokens.spacing[2],
-            paddingRight: tokens.spacing[2],
-            borderRadius: tokens.radius.control,
-            border: 'none',
-            backgroundColor: tokens.colors.border.transparent,
-            color: tokens.colors.text.secondary,
-            fontFamily: tokens.fontFamily,
-            fontSize: tokens.typeScale.sm.fontSize,
-            lineHeight: tokens.typeScale.sm.lineHeight,
-            cursor: 'pointer',
+            borderTop: `1px solid ${tokens.colors.border.default}`,
+            paddingTop: '13px',
           }}
         >
-          <Settings size={18} />
-          <span>Settings</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            aria-label={isCollapsed ? 'Settings' : undefined}
+            title={isCollapsed ? 'Settings' : undefined}
+            className="folio-icon-btn"
+            onClick={() => {
+              setIsSettingsOpen(true);
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: isCollapsed ? 'center' : 'flex-start',
+              gap: tokens.spacing[2],
+              width: '100%',
+              height: '36px',
+              paddingLeft: isCollapsed ? 0 : tokens.spacing[2],
+              paddingRight: isCollapsed ? 0 : tokens.spacing[2],
+              borderRadius: tokens.radius.control,
+              border: 'none',
+              backgroundColor: tokens.colors.border.transparent,
+              color: tokens.colors.text.secondary,
+              fontFamily: tokens.fontFamily,
+              fontSize: tokens.typeScale.sm.fontSize,
+              lineHeight: tokens.typeScale.sm.lineHeight,
+              cursor: 'pointer',
+            }}
+          >
+            <Settings size={18} />
+            {!isCollapsed && <span>Settings</span>}
+          </button>
+        </div>
 
       <Modal
         open={isSettingsOpen}
@@ -310,6 +416,84 @@ export function WorkspaceSidebar() {
             </div>
           </div>
 
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: tokens.spacing[2],
+              paddingTop: tokens.spacing[3],
+              borderTop: `1px solid ${tokens.colors.border.default}`,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing[2] }}>
+              <span
+                style={{
+                  fontFamily: tokens.fontFamily,
+                  fontSize: tokens.typeScale.xs.fontSize,
+                  fontWeight: tokens.fontWeight.bold,
+                  color: tokens.colors.text.primary,
+                }}
+              >
+                Server workspace backup
+              </span>
+              <span
+                role="status"
+                style={{
+                  fontFamily: tokens.fontFamily,
+                  fontSize: tokens.typeScale.xs.fontSize,
+                  color:
+                    workspaceSyncStatus === 'error'
+                      ? tokens.colors.text.risk
+                      : workspaceSyncStatus === 'saved'
+                        ? tokens.colors.brand.primary
+                        : tokens.colors.text.secondary,
+                }}
+              >
+                {workspaceSyncStatus === 'saving'
+                  ? 'Saving...'
+                  : workspaceSyncStatus === 'loading'
+                    ? 'Restoring...'
+                    : workspaceSyncStatus === 'saved'
+                      ? 'Synced'
+                      : workspaceSyncStatus === 'error'
+                        ? 'Sync failed'
+                        : 'Not synced'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={workspaceSyncStatus === 'saving' || workspaceSyncStatus === 'loading'}
+                onClick={() => {
+                  void saveWorkspaceToServer();
+                }}
+              >
+                Save to server
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={workspaceSyncStatus === 'saving' || workspaceSyncStatus === 'loading'}
+                onClick={() => {
+                  void loadWorkspaceFromServer();
+                }}
+              >
+                Restore from server
+              </Button>
+            </div>
+            {workspaceSyncStatus === 'error' && workspaceSyncError && (
+              <span style={{ fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.risk }}>
+                {workspaceSyncError}
+              </span>
+            )}
+            {workspaceLastSyncedAt && (
+              <span style={{ fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.secondary }}>
+                Last synced: {workspaceLastSyncedAt}
+              </span>
+            )}
+          </div>
+
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <Button
               variant="secondary"
@@ -332,6 +516,17 @@ export function WorkspaceSidebar() {
           </div>
         </div>
       </Modal>
-    </aside>
+      </aside>
+      {!isCollapsed && (
+        <ResizeHandle
+          ariaLabel="Resize workspace sidebar"
+          value={sidebarWidth}
+          min={SIDEBAR_MIN_WIDTH}
+          max={SIDEBAR_MAX_WIDTH}
+          defaultValue={SIDEBAR_DEFAULT_WIDTH}
+          onChange={setSidebarWidth}
+        />
+      )}
+    </>
   );
 }

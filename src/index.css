@@ -47,3 +47,76 @@ body,
   background-color: var(--color-surface-white);
   -webkit-font-smoothing: antialiased;
 }
+
+.typst-preview-svg svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--color-brand-primary);
+  outline-offset: 2px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--color-border-default);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-border-strong);
+}
+
+.folio-resize-handle {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+}
+
+.folio-resize-handle__bar {
+  width: 2px;
+  height: 100%;
+  background-color: transparent;
+  transition: background-color 150ms ease-out;
+}
+
+.folio-resize-handle:hover .folio-resize-handle__bar,
+.folio-resize-handle:focus-visible .folio-resize-handle__bar,
+.folio-resize-handle--active .folio-resize-handle__bar {
+  background-color: var(--color-brand-secondary);
+}
+
+.folio-icon-btn {
+  transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out;
+}
+
+.folio-icon-btn:hover {
+  background-color: var(--color-surface-muted) !important;
+  color: var(--color-ink-primary) !important;
+}
+
+.folio-nav-item:hover {
+  background-color: var(--color-surface-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .folio-resize-handle__bar,
+  .folio-icon-btn {
+    transition: none;
+  }
+}

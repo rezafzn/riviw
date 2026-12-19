@@ -8,7 +8,7 @@ export interface PillToggleOption<T extends string> {
 }
 
 export interface PillToggleProps<T extends string> {
-  options: readonly [PillToggleOption<T>, PillToggleOption<T>];
+  options: readonly PillToggleOption<T>[];
   value: T;
   onChange: (next: T) => void;
   ariaLabel: string;
