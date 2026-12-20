@@ -1,6 +1,6 @@
-# Folio
+# Riviw
 
-Folio is an AI-native academic research studio and manuscript editor unifying workspace file management, citation staging, dual-mode authoring (Document & Typst), inline AI citation auditing, and bibliography verification.
+Riviw is an AI-native academic research studio and manuscript editor unifying workspace file management, citation staging, dual-mode authoring (Document & Typst), inline AI citation auditing, and bibliography verification.
 
 ## Prerequisites
 
