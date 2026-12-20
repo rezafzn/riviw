@@ -256,6 +256,230 @@ describe('Folio API server', () => {
     }
   });
 
+  it('validates paraphrase tones, string bounds, and normalizes paraphrase response on /api/ai/audit-citation', async () => {
+    const badBody = await fetch(`${baseUrl}/api/ai/audit-citation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(['not-an-object']),
+    });
+    expect(badBody.status).toBe(400);
+
+    const badTone = await fetch(`${baseUrl}/api/ai/audit-citation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instruction: 'Paraphrase', mode: 'paraphrase', tone: 'poetic' }),
+    });
+    expect(badTone.status).toBe(400);
+
+    const badCitation = await fetch(`${baseUrl}/api/ai/audit-citation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instruction: 'Paraphrase', citation: 'not-an-object' }),
+    });
+    expect(badCitation.status).toBe(400);
+
+    const badSourceQuote = await fetch(`${baseUrl}/api/ai/audit-citation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instruction: 'Paraphrase', sourceQuote: 123 }),
+    });
+    expect(badSourceQuote.status).toBe(400);
+
+    const previousKey = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    try {
+      const originalFetch = globalThis.fetch;
+      let capturedBody = '';
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        if (typeof input === 'string' && input.includes('generativelanguage.googleapis.com')) {
+          capturedBody = typeof init?.body === 'string' ? init.body : '';
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                candidates: [
+                  {
+                    content: {
+                      parts: [
+                        {
+                          text: JSON.stringify({
+                            reply: '  ',
+                            suggestedRewrite: 'Clinical RAG systems pair neural priors with dense vector stores.',
+                            preservedClaims: ['pairs neural priors with dense vector stores', 42],
+                            verdict: 'supported',
+                          }),
+                        },
+                      ],
+                    },
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return originalFetch(input, init);
+      });
+
+      const res = await fetch(`${baseUrl}/api/ai/audit-citation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instruction: 'Rewrite cleanly.',
+          mode: 'paraphrase',
+          tone: 'concise',
+          sectionTitle: 'Introduction',
+          claimText: 'RAG models combine parametric memory with a dense vector index.',
+          sourceQuote: 'RAG models combine a pre-trained parametric memory with a non-parametric dense vector index.',
+          citation: { title: 'RAG Paper', authors: 'Lewis et al.', year: 2020 },
+        }),
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        reply: string;
+        suggestedRewrite: string;
+        preservedClaims: string[];
+        verdict?: string;
+        model: string;
+      };
+      expect(body.reply).toBe('Paraphrase generated.');
+      expect(body.suggestedRewrite).toBe('Clinical RAG systems pair neural priors with dense vector stores.');
+      expect(body.preservedClaims).toEqual(['pairs neural priors with dense vector stores']);
+      expect(body.verdict).toBe('supported');
+      expect(body.model).toBeTruthy();
+      expect(capturedBody).toContain('concise');
+      expect(capturedBody).toContain('non-parametric dense vector index');
+    } finally {
+      if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = previousKey;
+    }
+  });
+
+  it('probes AI providers on GET and POST /api/ai/test and enforces rate limits', async () => {
+    const previousProvider = process.env.AI_PROVIDER;
+    const previousGemini = process.env.GEMINI_API_KEY;
+    const previousOllama = process.env.OLLAMA_BASE_URL;
+    const previousOllamaModel = process.env.OLLAMA_MODEL;
+    delete process.env.AI_PROVIDER;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.OLLAMA_BASE_URL;
+
+    try {
+      const noneRes = await fetch(`${baseUrl}/api/ai/test`);
+      expect(noneRes.status).toBe(200);
+      const noneBody = (await noneRes.json()) as {
+        ok: boolean;
+        provider: string;
+        model: string;
+        error?: string;
+      };
+      expect(noneBody.ok).toBe(false);
+      expect(noneBody.provider).toBe('none');
+      expect(noneBody.model).toBe('');
+      expect(noneBody.error).toContain('No AI provider is configured');
+
+      process.env.AI_PROVIDER = 'ollama';
+      const explicitUnconfiguredSynth = await fetch(`${baseUrl}/api/ai/synthesize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Test' }),
+      });
+      expect(explicitUnconfiguredSynth.status).toBe(503);
+      const explicitErrBody = (await explicitUnconfiguredSynth.json()) as { error: string };
+      expect(explicitErrBody.error).toContain('OLLAMA_BASE_URL');
+
+      process.env.AI_PROVIDER = 'gemini';
+      process.env.GEMINI_API_KEY = 'secret-gemini-key-value';
+      mockGeminiResponse(JSON.stringify({ ok: true }));
+      const geminiOkRes = await fetch(`${baseUrl}/api/ai/test`, { method: 'POST' });
+      expect(geminiOkRes.status).toBe(200);
+      const geminiOkBody = (await geminiOkRes.json()) as { ok: boolean; provider: string; model: string };
+      expect(geminiOkBody.ok).toBe(true);
+      expect(geminiOkBody.provider).toBe('gemini');
+      expect(geminiOkBody.model).toBeTruthy();
+
+      vi.restoreAllMocks();
+      const originalFetch = globalThis.fetch;
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        if (typeof input === 'string' && input.includes('generativelanguage.googleapis.com')) {
+          return Promise.reject(new Error('Network down for secret-gemini-key-value'));
+        }
+        return originalFetch(input, init);
+      });
+      const geminiFailRes = await fetch(`${baseUrl}/api/ai/test`, { method: 'POST' });
+      expect(geminiFailRes.status).toBe(200);
+      const geminiFailBody = (await geminiFailRes.json()) as {
+        ok: boolean;
+        provider: string;
+        error?: string;
+      };
+      expect(geminiFailBody.ok).toBe(false);
+      expect(geminiFailBody.provider).toBe('gemini');
+      expect(geminiFailBody.error).toContain('Failed to reach Gemini API');
+      expect(geminiFailBody.error).not.toContain('secret-gemini-key-value');
+
+      vi.restoreAllMocks();
+      process.env.AI_PROVIDER = 'ollama';
+      process.env.OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
+      process.env.OLLAMA_MODEL = 'llama3.2';
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        if (typeof input === 'string' && input.includes('127.0.0.1:11434/api/chat')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ message: { content: JSON.stringify({ ok: true }) } }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        return originalFetch(input, init);
+      });
+      const ollamaOkRes = await fetch(`${baseUrl}/api/ai/test`, { method: 'POST' });
+      expect(ollamaOkRes.status).toBe(200);
+      const ollamaOkBody = (await ollamaOkRes.json()) as { ok: boolean; provider: string; model: string };
+      expect(ollamaOkBody.ok).toBe(true);
+      expect(ollamaOkBody.provider).toBe('ollama');
+      expect(ollamaOkBody.model).toBe('llama3.2');
+
+      vi.restoreAllMocks();
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        if (typeof input === 'string' && input.includes('127.0.0.1:11434/api/chat')) {
+          return Promise.resolve(new Response(JSON.stringify({ error: 'model not found' }), { status: 404 }));
+        }
+        return originalFetch(input, init);
+      });
+      const ollamaFailRes = await fetch(`${baseUrl}/api/ai/test`);
+      expect(ollamaFailRes.status).toBe(200);
+      const ollamaFailBody = (await ollamaFailRes.json()) as {
+        ok: boolean;
+        provider: string;
+        error?: string;
+      };
+      expect(ollamaFailBody.ok).toBe(false);
+      expect(ollamaFailBody.provider).toBe('ollama');
+      expect(ollamaFailBody.error).toContain('Ollama API error (404): model not found');
+
+      const limitedApp = createApp({
+        workspaceFilePath: path.join(tempDir, 'ai-test-rate-limit.json'),
+        rateLimitMax: 1,
+        rateLimitWindowMs: 60000,
+      });
+      await withServer(limitedApp, async (limitedUrl) => {
+        const first = await fetch(`${limitedUrl}/api/ai/test`, { method: 'POST' });
+        const second = await fetch(`${limitedUrl}/api/ai/test`, { method: 'POST' });
+        expect(first.status).toBe(200);
+        expect(second.status).toBe(429);
+      });
+    } finally {
+      if (previousProvider === undefined) delete process.env.AI_PROVIDER;
+      else process.env.AI_PROVIDER = previousProvider;
+      if (previousGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = previousGemini;
+      if (previousOllama === undefined) delete process.env.OLLAMA_BASE_URL;
+      else process.env.OLLAMA_BASE_URL = previousOllama;
+      if (previousOllamaModel === undefined) delete process.env.OLLAMA_MODEL;
+      else process.env.OLLAMA_MODEL = previousOllamaModel;
+    }
+  });
+
   it('handles Mendeley auth-url, token exchange, and document normalization', async () => {
     const noBearer = await fetch(`${baseUrl}/api/mendeley/documents`);
     expect(noBearer.status).toBe(401);

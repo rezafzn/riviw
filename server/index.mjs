@@ -6,11 +6,45 @@ import express from 'express';
 import { createWorkspaceStore } from './workspaceStore.mjs';
 
 const VALID_AUDIT_MODES = new Set(['chat', 'paraphrase', 'entailment']);
+const VALID_PARAPHRASE_TONES = new Set(['concise', 'synthesis', 'hedge', 'expand', 'academic']);
 const VALID_VERDICTS = new Set(['supported', 'partial', 'unsupported']);
 const MAX_PROMPT_LENGTH = 16000;
 const MAX_INSTRUCTION_LENGTH = 8000;
 const MAX_MANUSCRIPTS = 50;
 const MAX_CITATIONS = 200;
+
+const PARAPHRASE_TONE_GUIDANCE = {
+  concise: 'Make the rewrite noticeably shorter and tighter while preserving every factual claim and citation meaning.',
+  synthesis: 'Synthesize the claim cleanly into academic prose integrated with the broader argument while avoiding verbatim copying.',
+  hedge: 'Use cautious, calibrated academic hedging (e.g., suggests, indicates, aligns with) appropriate for peer-reviewed claims.',
+  expand: 'Elaborate with clear methodological or clinical context while staying strictly faithful to the source quote.',
+  academic: 'Use formal, publication-ready academic prose that eliminates close phrasing overlap with the source quote.',
+};
+
+function sanitizeUpstreamError(rawText, provider, secretToRedact = '') {
+  let extracted = '';
+  try {
+    const parsed = JSON.parse(rawText);
+    if (isPlainObject(parsed)) {
+      if (provider === 'gemini' && isPlainObject(parsed.error) && typeof parsed.error.message === 'string') {
+        extracted = parsed.error.message;
+      } else if (provider === 'ollama' && typeof parsed.error === 'string') {
+        extracted = parsed.error;
+      }
+    }
+  } catch {
+    extracted = '';
+  }
+  const source = extracted || rawText;
+  let cleaned = source.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (secretToRedact) {
+    cleaned = cleaned.split(secretToRedact).join('[REDACTED]');
+  }
+  if (cleaned.length > 240) {
+    cleaned = cleaned.slice(0, 240);
+  }
+  return cleaned || 'Unexpected upstream error.';
+}
 
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -112,22 +146,30 @@ export function createApp(options = {}) {
     }
 
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+    } catch {
+      const error = new Error('Failed to reach Gemini API. Check network connectivity.');
+      error.statusCode = 502;
+      throw error;
+    }
 
     if (!response.ok) {
-      const text = await response.text();
-      const error = new Error(`Gemini API error (${String(response.status)}): ${text}`);
+      const text = await response.text().catch(() => '');
+      const sanitized = sanitizeUpstreamError(text, 'gemini', apiKey);
+      const error = new Error(`Gemini API error (${String(response.status)}): ${sanitized}`);
       error.statusCode = response.status;
       throw error;
     }
@@ -167,23 +209,31 @@ export function createApp(options = {}) {
     }
 
     const endpoint = `${baseUrl.replace(/\/+$/, '')}/api/chat`;
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        stream: false,
-        format: 'json',
-        messages: [
-          { role: 'system', content: systemInstruction },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-    });
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          stream: false,
+          format: 'json',
+          messages: [
+            { role: 'system', content: systemInstruction },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      });
+    } catch {
+      const error = new Error(`Failed to reach Ollama at ${baseUrl}. Ensure Ollama is running.`);
+      error.statusCode = 502;
+      throw error;
+    }
 
     if (!response.ok) {
-      const text = await response.text();
-      const error = new Error(`Ollama API error (${String(response.status)}): ${text}`);
+      const text = await response.text().catch(() => '');
+      const sanitized = sanitizeUpstreamError(text, 'ollama');
+      const error = new Error(`Ollama API error (${String(response.status)}): ${sanitized}`);
       error.statusCode = response.status;
       throw error;
     }
@@ -215,6 +265,13 @@ export function createApp(options = {}) {
   }
 
   async function callAi(systemInstruction, userPrompt) {
+    const explicit = process.env.AI_PROVIDER?.trim().toLowerCase();
+    if (explicit === 'ollama') {
+      return callOllama(systemInstruction, userPrompt);
+    }
+    if (explicit === 'gemini') {
+      return callGemini(systemInstruction, userPrompt);
+    }
     const provider = resolveAiProvider();
     if (provider === 'ollama') {
       return callOllama(systemInstruction, userPrompt);
@@ -314,10 +371,59 @@ export function createApp(options = {}) {
     }
   });
 
+  async function handleAiTest(_req, res) {
+    const start = Date.now();
+    const provider = resolveAiProvider();
+    if (provider === 'none') {
+      res.status(200).json({
+        ok: false,
+        provider: 'none',
+        model: '',
+        latencyMs: Date.now() - start,
+        error: 'No AI provider is configured. Set GEMINI_API_KEY or OLLAMA_BASE_URL.',
+      });
+      return;
+    }
+    const configuredModel = provider === 'ollama' ? getOllamaConfig().model : getGeminiConfig().model;
+    try {
+      const { model } = await callAi('Respond with strict JSON {"ok": true}.', '{"ping":true}');
+      res.status(200).json({
+        ok: true,
+        provider,
+        model,
+        latencyMs: Date.now() - start,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'AI provider probe failed.';
+      res.status(200).json({
+        ok: false,
+        provider,
+        model: configuredModel,
+        latencyMs: Date.now() - start,
+        error: message,
+      });
+    }
+  }
+
+  app.get('/api/ai/test', apiLimiter, handleAiTest);
+  app.post('/api/ai/test', apiLimiter, handleAiTest);
+
   app.post('/api/ai/audit-citation', apiLimiter, async (req, res) => {
     try {
+      if (req.body !== undefined && !isPlainObject(req.body)) {
+        res.status(400).json({ error: 'Request body must be a JSON object.' });
+        return;
+      }
       const body = isPlainObject(req.body) ? req.body : {};
-      const { instruction, mode = 'chat', sectionTitle = '', citation = null, claimText = '' } = body;
+      const {
+        instruction,
+        mode = 'chat',
+        tone,
+        sectionTitle = '',
+        claimText = '',
+        sourceQuote = '',
+        citation = null,
+      } = body;
       if (typeof instruction !== 'string' || !instruction.trim()) {
         res.status(400).json({ error: 'Instruction is required.' });
         return;
@@ -332,20 +438,74 @@ export function createApp(options = {}) {
         res.status(400).json({ error: 'Mode must be one of: chat, paraphrase, entailment.' });
         return;
       }
+      if (tone !== undefined && (typeof tone !== 'string' || !VALID_PARAPHRASE_TONES.has(tone))) {
+        res.status(400).json({ error: 'Tone must be one of: concise, synthesis, hedge, expand, academic.' });
+        return;
+      }
+      if (typeof sectionTitle !== 'string' || sectionTitle.length > MAX_PROMPT_LENGTH) {
+        res
+          .status(400)
+          .json({ error: `sectionTitle must be a string of at most ${String(MAX_PROMPT_LENGTH)} characters.` });
+        return;
+      }
+      if (typeof claimText !== 'string' || claimText.length > MAX_PROMPT_LENGTH) {
+        res
+          .status(400)
+          .json({ error: `claimText must be a string of at most ${String(MAX_PROMPT_LENGTH)} characters.` });
+        return;
+      }
+      if (typeof sourceQuote !== 'string' || sourceQuote.length > MAX_PROMPT_LENGTH) {
+        res
+          .status(400)
+          .json({ error: `sourceQuote must be a string of at most ${String(MAX_PROMPT_LENGTH)} characters.` });
+        return;
+      }
+      if (citation !== null && !isPlainObject(citation)) {
+        res.status(400).json({ error: 'citation must be an object or null.' });
+        return;
+      }
 
+      const resolvedSourceQuote =
+        sourceQuote || (isPlainObject(citation) && typeof citation.quote === 'string' ? citation.quote : '');
+      const activeTone = typeof tone === 'string' ? tone : 'academic';
       const systemInstruction =
-        'You are Riviw AI, an academic writing and citation-entailment assistant. Return strict JSON with keys "reply" (string), optional "verdict" ("supported" | "partial" | "unsupported"), and optional "suggestedRewrite" (string).';
+        mode === 'paraphrase'
+          ? `You are Riviw AI, an academic paraphrasing assistant. Rewrite the claim using a "${activeTone}" tone (${PARAPHRASE_TONE_GUIDANCE[activeTone]}). Avoid verbatim n-gram overlap with sourceQuote while preserving factual accuracy. Return strict JSON with keys "reply" (string), "suggestedRewrite" (string), "preservedClaims" (string[]), and optional "verdict" ("supported" | "partial" | "unsupported").`
+          : 'You are Riviw AI, an academic writing and citation-entailment assistant. Return strict JSON with keys "reply" (string), optional "verdict" ("supported" | "partial" | "unsupported"), and optional "suggestedRewrite" (string).';
       const userPrompt = JSON.stringify({
         mode,
+        ...(mode === 'paraphrase' || tone !== undefined ? { tone: activeTone } : {}),
         instruction: instruction.trim(),
-        sectionTitle: typeof sectionTitle === 'string' ? sectionTitle : '',
-        claimText: typeof claimText === 'string' ? claimText : '',
-        citation: isPlainObject(citation) ? citation : null,
+        sectionTitle,
+        claimText,
+        sourceQuote: resolvedSourceQuote,
+        citation,
       });
 
       const { model, parsed } = await callAi(systemInstruction, userPrompt);
       const verdict =
         typeof parsed.verdict === 'string' && VALID_VERDICTS.has(parsed.verdict) ? parsed.verdict : undefined;
+      if (mode === 'paraphrase') {
+        const reply =
+          typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim() : 'Paraphrase generated.';
+        const suggestedRewrite =
+          typeof parsed.suggestedRewrite === 'string' && parsed.suggestedRewrite.trim()
+            ? parsed.suggestedRewrite.trim()
+            : typeof parsed.reply === 'string'
+              ? parsed.reply
+              : '';
+        const preservedClaims = Array.isArray(parsed.preservedClaims)
+          ? parsed.preservedClaims.filter((c) => typeof c === 'string')
+          : [];
+        res.json({
+          reply,
+          suggestedRewrite,
+          preservedClaims,
+          ...(verdict !== undefined ? { verdict } : {}),
+          model,
+        });
+        return;
+      }
       res.json({
         reply: typeof parsed.reply === 'string' ? parsed.reply : 'Review complete.',
         ...(verdict !== undefined ? { verdict } : {}),

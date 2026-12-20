@@ -35,6 +35,7 @@ export interface CitedSnippet {
   sectionLabel: string;
   quote: string;
   similarityScore?: string;
+  page?: string;
 }
 
 export interface SavedCitation {
@@ -67,6 +68,8 @@ export interface FolioSettings {
   defaultStyle: CitationStyle;
   mendeleyConnected: boolean;
 }
+
+export type UpdateCitationPatch = Partial<Omit<SavedCitation, 'id'>>;
 
 export interface PersistedFolioState {
   files: ManuscriptFile[];
@@ -110,6 +113,10 @@ export interface FolioStoreValue {
   createCitationList: (name: string) => void;
   importCitations: (incoming: SavedCitation[]) => number;
   assignCitationList: (citationId: string, listName: string) => void;
+  updateCitation: (citationId: string, patch: UpdateCitationPatch) => void;
+  deleteCitation: (citationId: string) => void;
+  upsertCitedSnippet: (citationId: string, snippet: CitedSnippet) => void;
+  removeCitedSnippet: (citationId: string, snippetId: string) => void;
   updateDocumentContent: (
     docId: string,
     patch: Partial<Pick<ManuscriptFile, 'title' | 'style' | 'typstSource' | 'abstract' | 'wordCount' | 'citationsCount'>>,

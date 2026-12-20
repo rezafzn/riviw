@@ -114,9 +114,96 @@ body,
   background-color: var(--color-surface-muted);
 }
 
+.folio-select {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-border-default);
+  background-color: var(--color-surface-white);
+  color: var(--color-ink-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+}
+
+.folio-select:hover {
+  border-color: var(--color-border-strong);
+}
+
+.folio-select:focus,
+.folio-select:focus-visible,
+.folio-select:open {
+  outline: none;
+  border-color: var(--color-brand-primary);
+}
+
+@supports (appearance: base-select) {
+  .folio-select,
+  .folio-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .folio-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    line-height: 1;
+  }
+
+  .folio-select::picker-icon {
+    color: var(--color-ink-secondary);
+    transition: transform 150ms ease-out;
+  }
+
+  .folio-select:open::picker-icon {
+    transform: rotate(180deg);
+  }
+
+  .folio-select::picker(select) {
+    margin-top: 4px;
+    padding: 4px;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--color-border-default);
+    background-color: var(--color-surface-white);
+    box-shadow: var(--shadow-card);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    color: var(--color-ink-primary);
+  }
+
+  .folio-select option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: var(--radius-control);
+    color: var(--color-ink-primary);
+    cursor: pointer;
+  }
+
+  .folio-select option:hover,
+  .folio-select option:focus-visible {
+    background-color: var(--color-surface-muted);
+    outline: none;
+  }
+
+  .folio-select option:checked {
+    background-color: var(--color-surface-mint);
+    color: var(--color-brand-ink-on-mint);
+    font-weight: 700;
+  }
+
+  .folio-select option::checkmark {
+    color: var(--color-brand-primary);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .folio-resize-handle__bar,
-  .folio-icon-btn {
+  .folio-icon-btn,
+  .folio-select,
+  .folio-select::picker-icon {
     transition: none;
   }
 }

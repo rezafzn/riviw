@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react';
-import { Download, Plus, Upload } from 'lucide-react';
+import { Download, Pencil, Plus, Upload } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -13,14 +13,28 @@ import {
   tokens,
   useFolioStore,
 } from '../../platform';
+import { EditCitationModal } from './EditCitationModal';
 
 export function SavedCitationsPage() {
-  const { citations, citationLists, createCitationList, importCitations, assignCitationList } = useFolioStore();
+  const {
+    citations,
+    citationLists,
+    createCitationList,
+    importCitations,
+    assignCitationList,
+    updateCitation,
+    deleteCitation,
+    upsertCitedSnippet,
+    removeCitedSnippet,
+  } = useFolioStore();
   const [selectedList, setSelectedList] = useState<string>('ALL');
   const [newListName, setNewListName] = useState('');
   const [listError, setListError] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [editingCitationId, setEditingCitationId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const editingCitation = citations.find((c) => c.id === editingCitationId) ?? null;
 
   const visibleCitations =
     selectedList === 'ALL'
@@ -327,6 +341,9 @@ export function SavedCitationsPage() {
                   <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>
                     Saved list
                   </th>
+                  <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular, textAlign: 'right' }}>
+                    Actions
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -393,6 +410,20 @@ export function SavedCitationsPage() {
                         ))}
                       </select>
                     </td>
+                    <td style={{ padding: `${tokens.spacing[4]} ${tokens.spacing[4]}`, textAlign: 'right' }}>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        aria-label={`Edit ${citation.title}`}
+                        icon={<Pencil size={14} />}
+                        onClick={() => {
+                          setEditingCitationId(citation.id);
+                        }}
+                      >
+                        Edit
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -400,6 +431,18 @@ export function SavedCitationsPage() {
           </div>
         )}
       </div>
+
+      <EditCitationModal
+        citation={editingCitation}
+        citationLists={citationLists}
+        onClose={() => {
+          setEditingCitationId(null);
+        }}
+        onSaveMetadata={updateCitation}
+        onDeleteCitation={deleteCitation}
+        onUpsertSnippet={upsertCitedSnippet}
+        onRemoveSnippet={removeCitedSnippet}
+      />
     </WorkspaceLayout>
   );
 }

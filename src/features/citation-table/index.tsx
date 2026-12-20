@@ -8,6 +8,7 @@ import {
   Download,
   ExternalLink,
   RefreshCw,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -22,16 +23,28 @@ import {
   PillToggle,
   ROUTES,
   SearchInput,
+  auditCitation,
+  computeTextOverlap,
   downloadTextFile,
   editorPath,
+  exportCitationsToBibtex,
   extractTypstCitations,
+  reconcileManuscriptCitations,
   tokens,
   useFolioStore,
+  type AuditCitationResult,
   type IndexTier,
   type PublicationType,
+  type SavedCitation,
 } from '../../platform';
 
 type PublisherDisplay = 'logo' | 'name';
+type QualityFlagFilter =
+  | 'ALL'
+  | 'Missing DOI'
+  | 'Missing excerpt'
+  | 'Unused in manuscript'
+  | 'High overlap';
 
 export function CitationTablePage() {
   const { docId } = useParams<{ docId: string }>();
@@ -44,8 +57,15 @@ export function CitationTablePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'ALL' | PublicationType>('ALL');
   const [indexFilter, setIndexFilter] = useState<'ALL' | IndexTier>('ALL');
+  const [qualityFilter, setQualityFilter] = useState<QualityFlagFilter>('ALL');
+  const [isBatchAudit, setIsBatchAudit] = useState(false);
   const [publisherDisplay, setPublisherDisplay] = useState<PublisherDisplay>('logo');
   const [selectedId, setSelectedId] = useState<string>(citations[0]?.id ?? '');
+  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set());
+  const [entailmentResults, setEntailmentResults] = useState<Record<string, AuditCitationResult>>({});
+  const [verifyingIds, setVerifyingIds] = useState<Set<string>>(() => new Set());
+  const [isBatchVerifying, setIsBatchVerifying] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
   const isSyncing = mendeleySyncStatus === 'syncing';
   const syncDone = mendeleySyncStatus === 'synced';
   const [copiedBibtex, setCopiedBibtex] = useState(false);
@@ -68,8 +88,50 @@ export function CitationTablePage() {
         })
       : citations;
 
+  const auditScopeActive = isBatchAudit || qualityFilter === 'Unused in manuscript';
+  const scopedCitations = auditScopeActive ? citations : baseCitations;
+
+  const auditTypstSource =
+    !isUniversal && file
+      ? file.typstSource
+      : files.map((f) => f.typstSource).join('\n');
+  const reconciliation = reconcileManuscriptCitations(auditTypstSource, citations);
+  const uncitedIdSet = new Set(reconciliation.uncitedIds);
+
+  const resolveRowClaimText = (citation: SavedCitation): string => {
+    const manuscriptText = !isUniversal
+      ? `${file?.abstract ?? ''}\n${file?.typstSource ?? ''}`.trim()
+      : files
+          .map((f) => `${f.abstract}\n${f.typstSource}`)
+          .join('\n')
+          .trim();
+    return manuscriptText || citation.title;
+  };
+
+  const hasDoi = (citation: SavedCitation): boolean =>
+    /\b10\.\d{4,9}\/[-._;()/:A-Z0-9]+/i.test(citation.issnOrIsbn) ||
+    /\bdoi\s*=\s*[{"']\s*[^}"'\s][^}"']*/i.test(citation.bibtex);
+
+  const isMissingExcerpt = (citation: SavedCitation): boolean =>
+    citation.citedSnippets.length === 0 || citation.citedSnippets.every((s) => !s.quote.trim());
+
+  const isUnusedInManuscript = (citation: SavedCitation): boolean =>
+    uncitedIdSet.has(citation.id);
+
+  const isHighOverlap = (citation: SavedCitation): boolean =>
+    !isMissingExcerpt(citation) &&
+    citation.citedSnippets.some(
+      (s) => computeTextOverlap(resolveRowClaimText(citation), s.quote).riskLevel === 'high',
+    );
+
+  const getSourceQuote = (citation: SavedCitation): string =>
+    citation.citedSnippets
+      .map((s) => s.quote)
+      .join(' ')
+      .trim();
+
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredCitations = baseCitations.filter((c) => {
+  const filteredCitations = scopedCitations.filter((c) => {
     const matchesQuery =
       c.title.toLowerCase().includes(normalizedQuery) ||
       c.authors.toLowerCase().includes(normalizedQuery) ||
@@ -77,17 +139,112 @@ export function CitationTablePage() {
       c.venue.toLowerCase().includes(normalizedQuery);
     const matchesType = typeFilter === 'ALL' || c.publicationType === typeFilter;
     const matchesIndex = indexFilter === 'ALL' || c.indexTier === indexFilter;
-    return matchesQuery && matchesType && matchesIndex;
+    const matchesQuality =
+      qualityFilter === 'ALL' ||
+      (qualityFilter === 'Missing DOI' && !hasDoi(c)) ||
+      (qualityFilter === 'Missing excerpt' && isMissingExcerpt(c)) ||
+      (qualityFilter === 'Unused in manuscript' && isUnusedInManuscript(c)) ||
+      (qualityFilter === 'High overlap' && isHighOverlap(c));
+    return matchesQuery && matchesType && matchesIndex && matchesQuality;
   });
 
   const selectedSource =
     filteredCitations.find((c) => c.id === selectedId) ??
     filteredCitations[0] ??
-    baseCitations[0];
+    scopedCitations[0];
 
-  const q1Count = baseCitations.filter((c) => c.indexTier === 'Q1').length;
-  const conferenceCount = baseCitations.filter((c) => c.indexTier === 'Conference').length;
-  const bookCount = baseCitations.filter((c) => c.indexTier === 'Book').length;
+  const q1Count = scopedCitations.filter((c) => c.indexTier === 'Q1').length;
+  const conferenceCount = scopedCitations.filter((c) => c.indexTier === 'Conference').length;
+  const bookCount = scopedCitations.filter((c) => c.indexTier === 'Book').length;
+
+  const allFilteredSelected =
+    filteredCitations.length > 0 && filteredCitations.every((c) => selectedRowIds.has(c.id));
+  const selectedFilteredCitations = filteredCitations.filter((c) => selectedRowIds.has(c.id));
+  const verifiableTargets =
+    selectedFilteredCitations.some((c) => getSourceQuote(c).length > 0)
+      ? selectedFilteredCitations.filter((c) => getSourceQuote(c).length > 0)
+      : filteredCitations.filter((c) => getSourceQuote(c).length > 0);
+
+  const handleToggleSelectAll = () => {
+    setSelectedRowIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        for (const c of filteredCitations) {
+          next.delete(c.id);
+        }
+      } else {
+        for (const c of filteredCitations) {
+          next.add(c.id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleToggleRowSelect = (citationId: string) => {
+    setSelectedRowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(citationId)) {
+        next.delete(citationId);
+      } else {
+        next.add(citationId);
+      }
+      return next;
+    });
+  };
+
+  const handleExportSelectedBib = () => {
+    if (selectedFilteredCitations.length === 0) return;
+    const bibtex = exportCitationsToBibtex(selectedFilteredCitations);
+    downloadTextFile('selected-citations.bib', bibtex, 'application/x-bibtex');
+  };
+
+  const verifySingleCitation = async (citation: SavedCitation) => {
+    const sourceQuote = getSourceQuote(citation);
+    if (!sourceQuote) return;
+    setAuditError(null);
+    setVerifyingIds((prev) => {
+      const next = new Set(prev);
+      next.add(citation.id);
+      return next;
+    });
+    try {
+      const result = await auditCitation({
+        mode: 'entailment',
+        instruction: 'Verify whether the manuscript claim is entailed by the cited excerpt.',
+        claimText: resolveRowClaimText(citation),
+        sourceQuote,
+        citation: {
+          title: citation.title,
+          authors: citation.authors,
+          year: citation.year,
+          quote: sourceQuote,
+        },
+      });
+      setEntailmentResults((prev) => ({ ...prev, [citation.id]: result }));
+    } catch (error) {
+      setAuditError(error instanceof Error ? error.message : 'Failed to verify entailment.');
+    } finally {
+      setVerifyingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(citation.id);
+        return next;
+      });
+    }
+  };
+
+  const handleBatchVerifyEntailment = async () => {
+    if (verifiableTargets.length === 0) return;
+    setIsBatchVerifying(true);
+    setAuditError(null);
+    try {
+      for (const citation of verifiableTargets) {
+        await verifySingleCitation(citation);
+      }
+    } finally {
+      setIsBatchVerifying(false);
+    }
+  };
 
   const handleSyncMendeley = () => {
     void syncMendeleyLibrary();
@@ -198,8 +355,8 @@ export function CitationTablePage() {
             }}
           >
             {isUniversal
-              ? `${String(files.length)} manuscripts · ${String(baseCitations.length)} citations`
-              : `${(file?.wordCount ?? 2480).toLocaleString()} words · ${String(baseCitations.length)} citations`}
+              ? `${String(files.length)} manuscripts · ${String(scopedCitations.length)} citations`
+              : `${(file?.wordCount ?? 2480).toLocaleString()} words · ${String(scopedCitations.length)} citations`}
           </span>
           <Button
             variant="secondary"
@@ -322,11 +479,13 @@ export function CitationTablePage() {
               gap: tokens.spacing[3],
             }}
           >
-            <MetricCard label="TOTAL REFERENCES" value={baseCitations.length} />
+            <MetricCard label="TOTAL REFERENCES" value={scopedCitations.length} />
             <MetricCard label="Q1 JOURNALS" value={q1Count} accent="brand" />
             <MetricCard label="CONFERENCES" value={conferenceCount} />
             <MetricCard label="BOOKS & CHAPTERS" value={bookCount} />
           </div>
+
+          {auditError && <ErrorState title="Entailment check error" description={auditError} />}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
             <div
@@ -444,6 +603,66 @@ export function CitationTablePage() {
                     { value: 'name', label: 'Name' },
                   ]}
                 />
+
+                <Button
+                  type="button"
+                  variant={isBatchAudit ? 'mint' : 'secondary'}
+                  size="sm"
+                  aria-pressed={isBatchAudit}
+                  onClick={() => {
+                    setIsBatchAudit((prev) => !prev);
+                  }}
+                >
+                  Batch Audit
+                </Button>
+
+                <select
+                  aria-label="Filter by quality flag"
+                  value={qualityFilter}
+                  onChange={(e) => {
+                    setQualityFilter(e.target.value as QualityFlagFilter);
+                  }}
+                  style={{
+                    height: tokens.spacing[8],
+                    padding: `0 ${tokens.spacing[2]}`,
+                    borderRadius: tokens.radius.card,
+                    border: `1px solid ${tokens.colors.border.default}`,
+                    backgroundColor: tokens.colors.surface.white,
+                    color: tokens.colors.text.primary,
+                    fontFamily: tokens.fontFamily,
+                    fontSize: tokens.typeScale.sm.fontSize,
+                  }}
+                >
+                  <option value="ALL">All quality checks</option>
+                  <option value="Missing DOI">Missing DOI</option>
+                  <option value="Missing excerpt">Missing excerpt</option>
+                  <option value="Unused in manuscript">Unused in manuscript</option>
+                  <option value="High overlap">High overlap</option>
+                </select>
+
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<Download size={14} />}
+                  disabled={selectedFilteredCitations.length === 0}
+                  onClick={handleExportSelectedBib}
+                >
+                  Export selected .bib
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<ShieldCheck size={14} />}
+                  disabled={isBatchVerifying || verifiableTargets.length === 0}
+                  onClick={() => {
+                    void handleBatchVerifyEntailment();
+                  }}
+                >
+                  {isBatchVerifying ? 'Verifying...' : 'Batch verify entailment'}
+                </Button>
               </div>
             </div>
 
@@ -459,6 +678,7 @@ export function CitationTablePage() {
                       setSearchQuery('');
                       setTypeFilter('ALL');
                       setIndexFilter('ALL');
+                      setQualityFilter('ALL');
                     }}
                   >
                     Reset filters
@@ -491,16 +711,37 @@ export function CitationTablePage() {
                         textAlign: 'left',
                       }}
                     >
+                      <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[3]}`, fontWeight: tokens.fontWeight.regular, width: tokens.spacing[8] }}>
+                        <input
+                          type="checkbox"
+                          aria-label="Select all filtered citations"
+                          checked={allFilteredSelected}
+                          onChange={handleToggleSelectAll}
+                        />
+                      </th>
                       <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>Publisher</th>
                       <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>Publication Type</th>
                       <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>Reference Source</th>
                       <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular, textAlign: 'right' }}>Citations</th>
                       <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>Index</th>
+                      <th style={{ padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.regular }}>Audit</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredCitations.map((citation, index) => {
                       const isSelected = selectedSource?.id === citation.id;
+                      const isChecked = selectedRowIds.has(citation.id);
+                      const sourceQuote = getSourceQuote(citation);
+                      const hasExcerpt = sourceQuote.length > 0;
+                      const entailmentResult = entailmentResults[citation.id];
+                      const isRowVerifying = verifyingIds.has(citation.id);
+                      const flags: string[] = [];
+                      if (auditScopeActive) {
+                        if (!hasDoi(citation)) flags.push('Missing DOI');
+                        if (isMissingExcerpt(citation)) flags.push('Missing excerpt');
+                        if (isUnusedInManuscript(citation)) flags.push('Unused in manuscript');
+                        if (isHighOverlap(citation)) flags.push('High overlap');
+                      }
                       return (
                         <tr
                           key={citation.id}
@@ -516,6 +757,21 @@ export function CitationTablePage() {
                             cursor: 'pointer',
                           }}
                         >
+                          <td
+                            style={{ padding: `${tokens.spacing[4]} ${tokens.spacing[3]}` }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${citation.title}`}
+                              checked={isChecked}
+                              onChange={() => {
+                                handleToggleRowSelect(citation.id);
+                              }}
+                            />
+                          </td>
                           <td style={{ padding: `${tokens.spacing[4]} ${tokens.spacing[4]}`, fontWeight: tokens.fontWeight.bold }}>
                             {publisherDisplay === 'logo' ? (
                               <span
@@ -553,6 +809,15 @@ export function CitationTablePage() {
                               <span style={{ fontSize: tokens.typeScale.xs.fontSize, color: tokens.colors.text.secondary }}>
                                 {citation.title}
                               </span>
+                              {flags.length > 0 && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[1], paddingTop: tokens.spacing[1] }}>
+                                  {flags.map((flag) => (
+                                    <Badge key={flag} variant={flag === 'High overlap' ? 'risk' : 'neutral'}>
+                                      {flag}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           </td>
                           <td
@@ -571,6 +836,42 @@ export function CitationTablePage() {
                               {citation.indexTier}
                             </Badge>
                           </td>
+                          <td
+                            style={{ padding: `${tokens.spacing[4]} ${tokens.spacing[4]}` }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                              {!hasExcerpt ? (
+                                <Badge variant="neutral">No excerpt</Badge>
+                              ) : entailmentResult?.verdict ? (
+                                <Badge
+                                  variant={
+                                    entailmentResult.verdict === 'supported'
+                                      ? 'mint'
+                                      : entailmentResult.verdict === 'unsupported'
+                                        ? 'risk'
+                                        : 'neutral'
+                                  }
+                                >
+                                  {entailmentResult.verdict}
+                                </Badge>
+                              ) : null}
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                aria-label={`Verify ${citation.title}`}
+                                disabled={!hasExcerpt || isRowVerifying || isBatchVerifying}
+                                onClick={() => {
+                                  void verifySingleCitation(citation);
+                                }}
+                              >
+                                {isRowVerifying ? 'Verifying...' : 'Verify'}
+                              </Button>
+                            </div>
+                          </td>
                         </tr>
                       );
                     })}
@@ -583,7 +884,7 @@ export function CitationTablePage() {
                       }}
                     >
                       <td
-                        colSpan={3}
+                        colSpan={4}
                         style={{
                           padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
                           fontSize: tokens.typeScale.sm.fontSize,
@@ -605,7 +906,7 @@ export function CitationTablePage() {
                       >
                         {filteredCitations.reduce((sum, item) => sum + item.citedCount, 0)}
                       </td>
-                      <td />
+                      <td colSpan={2} />
                     </tr>
                   </tfoot>
                 </table>
@@ -778,7 +1079,10 @@ export function CitationTablePage() {
                         <span style={{ fontSize: tokens.typeScale.base.fontSize, lineHeight: tokens.typeScale.base.lineHeight, fontWeight: tokens.fontWeight.bold, color: tokens.colors.text.primary }}>
                           {snippet.sectionLabel}
                         </span>
-                        <Badge variant="mint">{snippet.sectionLabel}</Badge>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+                          {snippet.page && <Badge variant="neutral">p. {snippet.page}</Badge>}
+                          <Badge variant="mint">{snippet.sectionLabel}</Badge>
+                        </div>
                       </div>
                       <div
                         style={{

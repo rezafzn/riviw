@@ -14,6 +14,7 @@ export {
   type ProjectFolder,
   type PublicationType,
   type SavedCitation,
+  type UpdateCitationPatch,
   type WorkspaceSyncStatus,
 } from './store/context';
 export {
@@ -25,21 +26,31 @@ export {
 } from './integrations/workspace';
 export {
   buildBibtexEntry,
+  computeTextOverlap,
   exportCitationsToBibtex,
   formatInTextCitation,
   formatReferenceEntry,
+  getCitationBibtexKey,
   parseBibtex,
   parseCitationFile,
   parseRis,
+  type CitationFormatOptions,
+  type OverlapRiskLevel,
+  type TextOverlapResult,
+  type TextSpan,
 } from './citations';
 export {
   countManuscriptWords,
   extractTypstCitations,
   getTypstSectionBody,
+  insertCitationAtKey,
   parseTypstSections,
+  reconcileManuscriptCitations,
   removeTypstSection,
   syncTypstPreamble,
   upsertTypstSection,
+  type InsertCitationOptions,
+  type ManuscriptCitationReconciliation,
   type ParsedTypstDocument,
   type TypstPreamblePatch,
   type TypstSection,
@@ -48,9 +59,12 @@ export {
   auditCitation,
   fetchIntegrationHealth,
   synthesizeWorkspace,
+  testAiProvider,
+  type AiTestResult,
   type AuditCitationInput,
   type AuditCitationResult,
   type IntegrationHealth,
+  type ParaphraseTone,
   type SynthesizeWorkspaceInput,
   type SynthesizeWorkspaceResult,
 } from './integrations/ai';

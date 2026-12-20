@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { SavedCitation } from '../store/context';
 import {
   countManuscriptWords,
   extractTypstCitations,
   getTypstSectionBody,
+  insertCitationAtKey,
   parseTypstSections,
+  reconcileManuscriptCitations,
   removeTypstSection,
   syncTypstPreamble,
   upsertTypstSection,
@@ -81,5 +84,118 @@ describe('Typst document helpers', () => {
       page: '#set page(paper: "us-letter", margin: 1in, columns: 1)',
     });
     expect(inserted).toBe('#set page(paper: "us-letter", margin: 1in, columns: 1)\n= Title Only');
+  });
+
+  it('extracts both shorthand @key and explicit #cite(<key>) citations in document order', () => {
+    const mixed = [
+      '== Introduction',
+      'First @alpha2020 then #cite(<beta2021>, supplement: [p. 4]) and @gamma2022.',
+      'Repeated #cite(<alpha2020>, form: "year").',
+    ].join('\n');
+    expect(extractTypstCitations(mixed)).toEqual(['alpha2020', 'beta2021', 'gamma2022']);
+  });
+
+  it('reconciles manuscript citations with id, compact id, bibtex key aliases, orphans, uncited, and duplicates', () => {
+    const library: SavedCitation[] = [
+      {
+        id: 'lewis-2020',
+        title: 'RAG',
+        authors: 'Lewis, P.',
+        year: 2020,
+        venue: 'NeurIPS',
+        shortVenue: 'NeurIPS',
+        publisher: 'NEURIPS',
+        publicationType: 'Conference',
+        indexTier: 'Conference',
+        listName: 'Core',
+        issnOrIsbn: 'N/A',
+        mendeleyFolder: 'Core',
+        citedCount: 1,
+        lastSynced: 'Today',
+        citedSnippets: [],
+        bibtex: '',
+      },
+      {
+        id: 'paper-2',
+        title: 'Clinical Pathways',
+        authors: 'Singhal, K.',
+        year: 2023,
+        venue: 'Nature',
+        shortVenue: 'Nature',
+        publisher: 'NATURE',
+        publicationType: 'Journal',
+        indexTier: 'Q1',
+        listName: 'Core',
+        issnOrIsbn: '10.1038/test',
+        mendeleyFolder: 'Core',
+        citedCount: 0,
+        lastSynced: 'Today',
+        citedSnippets: [],
+        bibtex: '@article{singhal2023nature,\n  title={Clinical Pathways}\n}',
+      },
+      {
+        id: 'vaswani-2017',
+        title: 'Attention Is All You Need',
+        authors: 'Vaswani, A.',
+        year: 2017,
+        venue: 'NeurIPS',
+        shortVenue: 'NeurIPS',
+        publisher: 'NEURIPS',
+        publicationType: 'Conference',
+        indexTier: 'Conference',
+        listName: 'Core',
+        issnOrIsbn: 'N/A',
+        mendeleyFolder: 'Core',
+        citedCount: 0,
+        lastSynced: 'Today',
+        citedSnippets: [],
+        bibtex: '',
+      },
+    ];
+
+    const doc = [
+      '== Intro',
+      'We build on @lewis2020 and #cite(<singhal2023nature>, supplement: [pp. 2-3]).',
+      '== Discussion',
+      'Again @lewis2020 is central, while @unknown2026 is not in the library.',
+    ].join('\n');
+
+    const reconciliation = reconcileManuscriptCitations(doc, library);
+    expect(reconciliation.usedKeys).toEqual(['lewis2020', 'singhal2023nature', 'unknown2026']);
+    expect(reconciliation.orphanKeys).toEqual(['unknown2026']);
+    expect(reconciliation.uncitedIds).toEqual(['vaswani-2017']);
+    expect(reconciliation.duplicateCounts).toEqual({ lewis2020: 2 });
+  });
+
+  it('inserts shorthand and explicit #cite markers at start/end and creates missing sections', () => {
+    expect(insertCitationAtKey(sampleTypst, 'Methods', '   ')).toBe(sampleTypst);
+
+    const appended = insertCitationAtKey(sampleTypst, 'methods', '@vaswani2017');
+    expect(getTypstSectionBody(appended, 'Methods')).toBe(
+      'Dual-index retrieval pipeline @singhal2023clinical and @lewis2020rag. @vaswani2017',
+    );
+
+    const prepended = insertCitationAtKey(sampleTypst, 'Abstract', 'brown2020', {
+      position: 'start',
+      suppressAuthor: true,
+      page: '12',
+      prefix: 'see',
+      suffix: '; also',
+    });
+    expect(getTypstSectionBody(prepended, 'Abstract')).toBe(
+      'see #cite(<brown2020>, form: "year", supplement: [12]); also Initial abstract text citing @lewis2020rag.',
+    );
+
+    const withLocatorAndCommaSuffix = insertCitationAtKey(sampleTypst, 'Abstract', 'chen2023', {
+      locator: 'sec. 2',
+      suffix: 'emphasis added',
+    });
+    expect(getTypstSectionBody(withLocatorAndCommaSuffix, 'Abstract')).toBe(
+      'Initial abstract text citing @lewis2020rag. #cite(<chen2023>, supplement: [sec. 2]) emphasis added',
+    );
+
+    const createdSection = insertCitationAtKey(sampleTypst, 'Conclusion', 'vaswani2017');
+    expect(getTypstSectionBody(createdSection, 'Conclusion')).toBe('@vaswani2017');
+    expect(createdSection).toContain('== Conclusion\n@vaswani2017');
   });
 });

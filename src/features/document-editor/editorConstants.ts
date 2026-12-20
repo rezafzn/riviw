@@ -1,11 +1,25 @@
-import type { CitationStyle, SavedCitation } from '../../platform';
+import {
+  getTypstSectionBody,
+  parseTypstSections,
+  type CitationStyle,
+  type CitedSnippet,
+  type SavedCitation,
+} from '../../platform';
 
 export type EditorMode = 'document' | 'typst';
 export type TypstLayoutMode = 'split' | 'code' | 'preview';
-export type RibbonTab = 'Home' | 'Insert' | 'Format' | 'Citations' | 'Review';
+export type RibbonTab = 'File' | 'Home' | 'Insert' | 'Format' | 'Citations' | 'Review';
 export type RightSidebarTab = 'citations' | 'assistant';
 export type CiteSubTab = 'selected' | 'library';
 export type CitationStyleKey = 'apa7' | 'mla9' | 'chicago17' | 'ieee';
+
+export interface UndoParaphraseSnapshot {
+  citationId: string;
+  claimText: string;
+  typstSource: string;
+  wordCount: number;
+  citationsCount: number;
+}
 
 export interface PaperInspectorEntry {
   id: string;
@@ -35,6 +49,53 @@ export function styleKeyToCitationStyle(key: CitationStyleKey): CitationStyle {
   if (key === 'chicago17') return 'Chicago';
   if (key === 'ieee') return 'IEEE';
   return 'APA 7th Edition';
+}
+
+export function extractSnippetPage(snippet?: CitedSnippet): string {
+  if (!snippet) {
+    return '';
+  }
+  const explicit = snippet.page?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  const scoreMatch = /\(pp?\.?\s*([^)]+)\)/i.exec(snippet.similarityScore ?? '');
+  return scoreMatch?.[1]?.trim() ?? '';
+}
+
+export const INITIAL_CLAIMS_BY_CITATION_ID: Record<string, string> = {
+  'lewis-2020':
+    'RAG models combine a pre-trained parametric seq2seq memory with a non-parametric dense vector index of Wikipedia, accessed through a neural retriever to condition every generated token.',
+  'vaswani-2017':
+    'Self-attention mechanisms allow transformer architectures to model long-range dependencies across heterogeneous clinical notes without recurrent bottlenecks.',
+  'brown-2020':
+    'Scaling context windows alone does not eliminate attribution errors even in few-shot regimes where large models demonstrate strong in-context adaptation across unfamiliar tasks.',
+  'singhal-2023':
+    'Instruction-tuned medical models achieve expert-level accuracy on standardized licensing exams when paired with chain-of-thought prompting.',
+};
+
+export function resolveInitialClaimForCitation(
+  citation: SavedCitation,
+  typstSource: string,
+  activeOutline: string,
+  useSeededClaims = true,
+): string {
+  if (useSeededClaims) {
+    const seeded = INITIAL_CLAIMS_BY_CITATION_ID[citation.id];
+    if (seeded !== undefined) {
+      return seeded;
+    }
+  }
+  const sectionBody = getTypstSectionBody(typstSource, activeOutline);
+  if (sectionBody && sectionBody.trim()) {
+    return sectionBody.trim();
+  }
+  const { sections } = parseTypstSections(typstSource);
+  const firstBody = sections.find((section) => section.body.trim().length > 0)?.body.trim();
+  if (firstBody) {
+    return firstBody;
+  }
+  return '';
 }
 
 export function toInspectorEntry(citation: SavedCitation): PaperInspectorEntry {

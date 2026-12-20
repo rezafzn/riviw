@@ -10,10 +10,12 @@ import {
   setStoredMendeleyRefreshToken,
   setStoredMendeleyToken,
 } from '../integrations/mendeley';
+import { buildBibtexEntry, getCitationBibtexKey } from '../citations';
 import { loadRemoteWorkspace, resetRemoteWorkspace, saveRemoteWorkspace } from '../integrations/workspace';
 import {
   FolioStoreContext,
   type CitationGroup,
+  type CitedSnippet,
   type CreateDocumentInput,
   type FolioSettings,
   type ManuscriptFile,
@@ -21,6 +23,7 @@ import {
   type PersistedFolioState,
   type ProjectFolder,
   type SavedCitation,
+  type UpdateCitationPatch,
   type WorkspaceSyncStatus,
 } from './context';
 
@@ -531,6 +534,77 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
     );
   };
 
+  const updateCitation = (citationId: string, patch: UpdateCitationPatch): void => {
+    const bibtexFieldsPatched =
+      patch.title !== undefined ||
+      patch.authors !== undefined ||
+      patch.year !== undefined ||
+      patch.venue !== undefined ||
+      patch.publisher !== undefined ||
+      patch.publicationType !== undefined ||
+      patch.issnOrIsbn !== undefined;
+
+    setCitations((prev) =>
+      prev.map((c) => {
+        if (c.id !== citationId) return c;
+        const merged: SavedCitation = {
+          ...c,
+          ...patch,
+          ...(patch.venue !== undefined && patch.shortVenue === undefined
+            ? { shortVenue: patch.venue.trim().slice(0, 24) || c.shortVenue }
+            : {}),
+        };
+        const bibtex =
+          patch.bibtex === undefined && bibtexFieldsPatched
+            ? buildBibtexEntry({ ...merged, bibtex: '' }, getCitationBibtexKey(c))
+            : merged.bibtex;
+        return { ...merged, bibtex };
+      }),
+    );
+
+    const nextListName = patch.listName?.trim();
+    if (nextListName) {
+      setCitationLists((prev) => (prev.includes(nextListName) ? prev : [...prev, nextListName]));
+    }
+  };
+
+  const deleteCitation = (citationId: string): void => {
+    setCitations((prev) => prev.filter((c) => c.id !== citationId));
+  };
+
+  const upsertCitedSnippet = (citationId: string, snippet: CitedSnippet): void => {
+    const normalizedId = snippet.id.trim() || `snip-${String(Date.now())}`;
+    const normalizedSnippet: CitedSnippet = {
+      id: normalizedId,
+      sectionLabel: snippet.sectionLabel,
+      quote: snippet.quote,
+      ...(snippet.similarityScore !== undefined ? { similarityScore: snippet.similarityScore } : {}),
+      ...(snippet.page !== undefined ? { page: snippet.page } : {}),
+    };
+    setCitations((prev) =>
+      prev.map((c) => {
+        if (c.id !== citationId) return c;
+        const exists = c.citedSnippets.some((s) => s.id === normalizedId);
+        return {
+          ...c,
+          citedSnippets: exists
+            ? c.citedSnippets.map((s) => (s.id === normalizedId ? normalizedSnippet : s))
+            : [...c.citedSnippets, normalizedSnippet],
+        };
+      }),
+    );
+  };
+
+  const removeCitedSnippet = (citationId: string, snippetId: string): void => {
+    setCitations((prev) =>
+      prev.map((c) =>
+        c.id === citationId
+          ? { ...c, citedSnippets: c.citedSnippets.filter((s) => s.id !== snippetId) }
+          : c,
+      ),
+    );
+  };
+
   const updateDocumentContent = (
     docId: string,
     patch: Partial<Pick<ManuscriptFile, 'title' | 'style' | 'typstSource' | 'abstract' | 'wordCount' | 'citationsCount'>>,
@@ -766,6 +840,10 @@ export function FolioStoreProvider({ children }: { children: ReactNode }) {
         createCitationList,
         importCitations,
         assignCitationList,
+        updateCitation,
+        deleteCitation,
+        upsertCitedSnippet,
+        removeCitedSnippet,
         updateDocumentContent,
         updateSettings,
         connectMendeley,
